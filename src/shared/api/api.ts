@@ -195,6 +195,39 @@ export const api = {
 
   cacheStats: () => invoke<CacheStatsReport>("cache_stats"),
   setCacheLimit: (limitMb: number) => invoke<CacheStatsReport>("cache_set_limit", { limitMb }),
+
+  /* 离线下载（fork 模块；索引在 app_data，文件在可选下载根目录） */
+  downloadRoot: () => invoke<import("../../features/downloads/types").DownloadRootInfo>("download_root"),
+  downloadSetRoot: (path: string | null) =>
+    invoke<import("../../features/downloads/types").DownloadRootInfo>("download_set_root", { path }),
+  downloadPickRoot: () => invoke<import("../../features/downloads/types").DownloadRootInfo>("download_pick_root"),
+  downloadOpenRoot: () => invoke<void>("download_open_root"),
+  downloadEnqueue: (req: {
+    sourceId: string;
+    videoId: number;
+    title: string;
+    coverUrl?: string | null;
+    episodes: number[];
+    preferHevc?: boolean;
+    description?: string | null;
+    tags?: string[];
+    score?: number | null;
+    author?: string | null;
+    episodeCount?: number | null;
+    finished?: boolean | null;
+  }) => invoke<import("../../features/downloads/types").DownloadJob[]>("download_enqueue", { req }),
+  downloadList: () => invoke<import("../../features/downloads/types").DownloadLibrary>("download_list"),
+  downloadCancel: (jobId: string) => invoke<void>("download_cancel", { jobId }),
+  downloadCancelSeries: (sourceId: string, videoId: number) =>
+    invoke<void>("download_cancel_series", { sourceId, videoId }),
+  downloadDeleteEpisode: (sourceId: string, videoId: number, ep: number) =>
+    invoke<void>("download_delete_episode", { sourceId, videoId, ep }),
+  downloadDeleteSeries: (sourceId: string, videoId: number) =>
+    invoke<void>("download_delete_series", { sourceId, videoId }),
+  downloadEpisodeStatus: (sourceId: string, videoId: number, ep: number) =>
+    invoke<import("../../features/downloads/types").DownloadEpisodeRecord | null>("download_episode_status", {
+      sourceId, videoId, ep,
+    }),
   clearCache: async (): Promise<CacheClearReport> => {
     let nativeCleared = false;
     let nativeFreed = 0;

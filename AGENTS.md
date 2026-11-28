@@ -42,8 +42,8 @@ CI 是验证记录。命令写了不等于已经运行；报告里必须写清�
 - `src/editionEntry.ts`、`src/legacyRuntime.ts`、`src/main.tsx`：加载旧版 WebView 垫片，按构建变体挂载标准版或 `src/tv/`（Android TV 版），并在使用协议确认后装配应用 Provider 和自动选线。
 - `src/app/`：`App.tsx` 负责页面栈、桌面/移动布局和全局交互；`shell/` 放窗口控件，
   `startup/` 放启动门。
-- `src/features/`：按 `account/authors/category/discover/feed/playback/posts/search/settings` 归组页面、
-  专属组件与 hooks。Feed 的详情/评论/选集面板、设置页的线路/代理控件都随功能放置。
+- `src/features/`：按 `account/authors/category/discover/downloads/feed/playback/posts/search/settings` 归组页面、
+  专属组件与 hooks。Feed 的详情/评论/选集面板、设置页的线路/代理控件都随功能放置；离线下载在 `downloads/`。
 - `src/tv/`：独立 Android TV 版页面、焦点导航、本地片库与播放界面。
 - `src/shared/`：`api`（IPC 与响应类型）、`model`（应用/账号/内容偏好状态）、`network`（自动选线）、
   `storage`（存储键与协议版本）、`diagnostics`、`lib`、`ui`（跨功能控件）。
@@ -60,6 +60,7 @@ CI 是验证记录。命令写了不等于已经运行；报告里必须写清�
 - `src-tauri/src/net/`：`line`（线路状态）、`proxy_env`、`client`（客户端缓存/DNS/GET）、
   `redact`、`edge`（重试/字节下载，无站点 API 信封）；网络诊断与草稿代理探测在 `net_diag.rs`；共享 statics 和测试在 `mod.rs`/`tests.rs`。
 - `src-tauri/src/media/`：图片、HLS、分片、Range、响应整形和本地媒体协议入口。
+- `src-tauri/src/downloads/`：离线下载队列、落盘规范、ffmpeg 转封装与受限 `/vod` 点播（与 `media/` 解耦）。
 - `src-tauri/src/lines/`：`mirror`、`probe` 负责源声明固定线路/镜像发现委托/自定义线路、探测与自动选线；由源插件 `discoverMirrors` 提供镜像，Rust 不内置发布页解析。
 - `src-tauri/src/source/`：QuickJS 视频源插件沙箱、manifest/capabilities、Ed25519 验签、存储与局域网推源；`authors.rs` 承载作者目录命令。
 - `src-tauri/src/ios_layout.rs`、`ios_media_http.rs`、`linux_http.rs`、`linux_webview.rs`、
@@ -81,14 +82,14 @@ CI 是验证记录。命令写了不等于已经运行；报告里必须写清�
 4. **播放恢复有上限。** 每个连续故障期最多 4 次 HLS 恢复；只处理 fatal network/media；
    `MANIFEST_LOAD_ERROR`/`MANIFEST_LOAD_TIMEOUT` 用 `loadSource`，其他用 `startLoad(time)`；
    页面被覆盖时不发恢复请求；保留播放时间、倍速和显式暂停意图。
-5. **媒体只走本地路由。** 前端只把 `/img`、`/hls`、`/seg` 交给本地协议；iOS AVFoundation
+5. **媒体只走本地路由。** 前端只把 `/img`、`/hls`、`/seg` 与受限 `/vod`（仅索引内已下载文件）交给本地协议；iOS AVFoundation
    只使用 `media_http_origin()` 启动的 capability loopback；Linux GStreamer 只使用
    `127.0.0.1:17650`。不得把这些路由扩成通用开放代理或任意路径转发。
 6. **安全模式默认开启。** 外部 URL 要经过 scheme/主机/IP 检查、DNS 固定和逐跳重定向检查；
    禁止 HTTPS 降级和普通内网/回环目标（FakeIP 例外）；不得为新功能放宽 CSP、Origin 白名单或
    `trusted_auth_origin`。
 7. **存储先写新键，再清旧键。** 运行期只写 `hghubx_*`；`hghub_*`、`hg.autoLine` 只在旧值已成功
-   写入新键后删除。写入失败保留旧数据；清缓存不得删除登录、收藏、观看记录或偏好。
+   写入新键后删除。写入失败保留旧数据；清缓存不得删除登录、收藏、观看记录、偏好或已下载剧集。
 8. **Tauri 接口是契约。** command 名、参数名和 JSON 形状不能随纯移动改变；Serde 的
    `camelCase` 字段与前端类型必须同步。移动 handler 后先改 `lib.rs` 的 `generate_handler!`。
 9. **一次只做一个目标。** 纯移动和行为修复分开；修复必须有在旧代码上失败的回归；测试不访问

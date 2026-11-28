@@ -34,7 +34,7 @@ pub(super) fn respond(status: u16, ctype: &str, body: Vec<u8>, cache: &str) -> R
 }
 
 /// 为原生播放器提供单段 byte range；无效/多段范围按 HTTP 语义退回完整 200。
-pub(super) fn apply_byte_range(mut response: Response<Vec<u8>>, range: Option<&str>) -> Response<Vec<u8>> {
+pub(crate) fn apply_byte_range(mut response: Response<Vec<u8>>, range: Option<&str>) -> Response<Vec<u8>> {
     use tauri::http::HeaderValue;
 
     if response.status() != StatusCode::OK {

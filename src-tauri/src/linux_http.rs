@@ -131,7 +131,13 @@ fn serve(mut stream: TcpStream) -> std::io::Result<()> {
     } else {
         None
     };
-    let response = tauri::async_runtime::block_on(crate::media::handle(path, query, ORIGIN, range));
+    let response = tauri::async_runtime::block_on(async {
+        if path == "/vod" {
+            crate::downloads::serve_vod(query, range, ORIGIN).await
+        } else {
+            crate::media::handle(path, query, ORIGIN, range).await
+        }
+    });
     let (parts, body) = response.into_parts();
 
     write_response(&mut stream, method, parts, &body)

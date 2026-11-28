@@ -41,7 +41,9 @@ export type Page =
   | { kind: "tag"; key: string; tag: string; name: string }
   | { kind: "authors"; key: string }
   | { kind: "following"; key: string }
-  | { kind: "user"; key: string; id: number; name?: string };
+  | { kind: "user"; key: string; id: number; name?: string }
+  | { kind: "downloads"; key: string }
+  | { kind: "localPlay"; key: string; title: string; vodKey: string; ep: number; videoId: number };
 
 export type PageInput =
   | { kind: "feed"; videoIds: number[]; index: number; title: string; source?: string; feedKind?: "video" | "post"; startEp?: number; startTime?: number }
@@ -56,7 +58,9 @@ export type PageInput =
   | { kind: "tag"; tag: string; name: string }
   | { kind: "authors" }
   | { kind: "following" }
-  | { kind: "user"; id: number; name?: string };
+  | { kind: "user"; id: number; name?: string }
+  | { kind: "downloads" }
+  | { kind: "localPlay"; title: string; vodKey: string; ep: number; videoId: number };
 
 /** Player picture-enhancement mode. CAS only sharpens; detail is the FSRCNNX 2x path. */
 export type EnhanceMode = "off" | "fsr" | "cas" | "detail";

@@ -323,6 +323,7 @@ export default function Feed({
         comment: Number(post?.counts?.comment) || Number(post?.comment_count) || 0,
         collect: post?.counts?.collect ?? 0,
         episodes: [] as Episode[],
+        finished: false,
       }
     : {
         title: detail?.title || "",
@@ -336,6 +337,7 @@ export default function Feed({
         comment: Number(detail?.counts?.comment) || Number(detail?.comment_count) || 0,
         collect: detail?.counts?.collect ?? 0,
         episodes: detail?.episodes || [],
+        finished: Boolean(detail?.is_finished),
       };
 
   const posterUrl = cover(meta.cover, 900);

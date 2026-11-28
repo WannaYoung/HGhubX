@@ -1,0 +1,636 @@
+//! Single-worker download queue with progress events.
+
+use super::hls_job::{download_stream_to_mp4, ensure_series_folder, fetch_poster_jpeg, pick_play_url, ProgressFn};
+use super::index::{EpisodeRecord, SeriesRecord};
+use super::layout::{episode_filename, episode_key, sanitize_title, series_folder_name, series_folder_name_with_id};
+use super::nfo::{write_series_nfo, SeriesNfo};
+use crate::api::Api;
+use crate::source::commands::normalize_play_info;
+use once_cell::sync::Lazy;
+use serde::Serialize;
+use serde_json::json;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager};
+use time::OffsetDateTime;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum JobStatus {
+    Queued,
+    Fetching,
+    Remuxing,
+    Done,
+    Error,
+    Canceled,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadJob {
+    pub id: String,
+    pub source_id: String,
+    pub video_id: i64,
+    pub ep: u32,
+    pub title: String,
+    pub cover_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished: Option<bool>,
+    pub prefer_hevc: bool,
+    pub status: JobStatus,
+    pub done_parts: u32,
+    pub total_parts: u32,
+    pub bytes: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EnqueueMeta {
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub score: Option<f64>,
+    pub author: Option<String>,
+    pub episode_count: Option<u32>,
+    pub finished: Option<bool>,
+}
+
+#[derive(Clone)]
+struct QueuedItem {
+    job: DownloadJob,
+    cancel: Arc<AtomicBool>,
+}
+
+struct QueueState {
+    pending: VecDeque<QueuedItem>,
+    active: Option<QueuedItem>,
+    /// Recent / in-flight jobs by id for UI.
+    jobs: HashMap<String, DownloadJob>,
+    running: bool,
+}
+
+static QUEUE: Lazy<Mutex<QueueState>> = Lazy::new(|| {
+    Mutex::new(QueueState {
+        pending: VecDeque::new(),
+        active: None,
+        jobs: HashMap::new(),
+        running: false,
+    })
+});
+
+static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn now_unix() -> i64 {
+    OffsetDateTime::now_utc().unix_timestamp()
+}
+
+fn emit_job(app: &AppHandle, job: &DownloadJob) {
+    let _ = app.emit("hg:download-progress", job);
+}
+
+fn update_job(app: &AppHandle, job: DownloadJob) {
+    if let Ok(mut guard) = QUEUE.lock() {
+        guard.jobs.insert(job.id.clone(), job.clone());
+    }
+    emit_job(app, &job);
+}
+
+fn allocate_folder(title: &str, video_id: i64, root: &std::path::Path) -> String {
+    let base = series_folder_name(title, video_id);
+    let candidate = root.join(&base);
+    if !candidate.exists() {
+        return base;
+    }
+    // Existing folder for another id → disambiguate.
+    series_folder_name_with_id(title, video_id)
+}
+
+pub fn list_jobs() -> Vec<DownloadJob> {
+    QUEUE
+        .lock()
+        .ok()
+        .map(|g| {
+            let mut jobs: Vec<_> = g.jobs.values().cloned().collect();
+            jobs.sort_by(|a, b| a.title.cmp(&b.title).then(a.ep.cmp(&b.ep)));
+            jobs
+        })
+        .unwrap_or_default()
+}
+
+pub fn enqueue(
+    app: AppHandle,
+    source_id: String,
+    video_id: i64,
+    title: String,
+    cover_url: Option<String>,
+    episodes: Vec<u32>,
+    prefer_hevc: bool,
+    meta: EnqueueMeta,
+) -> Result<Vec<DownloadJob>, String> {
+    if source_id.trim().is_empty() {
+        return Err("缺少视频源标识".into());
+    }
+    if episodes.is_empty() {
+        return Err("未指定要下载的集数".into());
+    }
+    let safe_title = sanitize_title(&title, video_id);
+    let description = meta
+        .description
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let tags: Vec<String> = meta
+        .tags
+        .into_iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let author = meta
+        .author
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut created = Vec::new();
+    {
+        let mut guard = QUEUE.lock().map_err(|_| "下载队列锁失败".to_string())?;
+        for ep in episodes {
+            if ep == 0 {
+                continue;
+            }
+            // Skip if already completed on disk.
+            if super::INDEX
+                .get_episode(&source_id, video_id, ep)
+                .is_some_and(|rec| {
+                    super::INDEX
+                        .resolve_episode_path(&rec)
+                        .ok()
+                        .is_some_and(|p| p.is_file())
+                })
+            {
+                let done = DownloadJob {
+                    id: format!("done:{}", episode_key(&source_id, video_id, ep)),
+                    source_id: source_id.clone(),
+                    video_id,
+                    ep,
+                    title: safe_title.clone(),
+                    cover_url: cover_url.clone(),
+                    description: description.clone(),
+                    tags: tags.clone(),
+                    score: meta.score,
+                    author: author.clone(),
+                    episode_count: meta.episode_count,
+                    finished: meta.finished,
+                    prefer_hevc,
+                    status: JobStatus::Done,
+                    done_parts: 1,
+                    total_parts: 1,
+                    bytes: 0,
+                    error: None,
+                };
+                guard.jobs.insert(done.id.clone(), done.clone());
+                created.push(done);
+                continue;
+            }
+            // Skip duplicate queued/active.
+            let dup = guard.jobs.values().any(|j| {
+                j.source_id == source_id
+                    && j.video_id == video_id
+                    && j.ep == ep
+                    && matches!(j.status, JobStatus::Queued | JobStatus::Fetching | JobStatus::Remuxing)
+            });
+            if dup {
+                continue;
+            }
+            // Drop stale failed/canceled entries for this episode when retrying.
+            guard.jobs.retain(|_, j| {
+                !(j.source_id == source_id
+                    && j.video_id == video_id
+                    && j.ep == ep
+                    && matches!(j.status, JobStatus::Error | JobStatus::Canceled))
+            });
+            let id = format!(
+                "job-{}-{}",
+                JOB_SEQ.fetch_add(1, Ordering::AcqRel),
+                episode_key(&source_id, video_id, ep)
+            );
+            let job = DownloadJob {
+                id: id.clone(),
+                source_id: source_id.clone(),
+                video_id,
+                ep,
+                title: safe_title.clone(),
+                cover_url: cover_url.clone(),
+                description: description.clone(),
+                tags: tags.clone(),
+                score: meta.score,
+                author: author.clone(),
+                episode_count: meta.episode_count,
+                finished: meta.finished,
+                prefer_hevc,
+                status: JobStatus::Queued,
+                done_parts: 0,
+                total_parts: 0,
+                bytes: 0,
+                error: None,
+            };
+            let item = QueuedItem {
+                job: job.clone(),
+                cancel: Arc::new(AtomicBool::new(false)),
+            };
+            guard.jobs.insert(id, job.clone());
+            guard.pending.push_back(item);
+            created.push(job);
+        }
+        let should_start = !guard.running && !guard.pending.is_empty();
+        if should_start {
+            guard.running = true;
+        }
+        drop(guard);
+        if should_start {
+            spawn_worker(app.clone());
+        }
+    }
+    for job in &created {
+        emit_job(&app, job);
+    }
+    Ok(created)
+}
+
+pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
+    let mut guard = QUEUE.lock().map_err(|_| "下载队列锁失败".to_string())?;
+    if let Some(active) = guard.active.as_ref() {
+        if active.job.id == job_id {
+            active.cancel.store(true, Ordering::Release);
+            let mut job = active.job.clone();
+            job.status = JobStatus::Canceled;
+            job.error = Some("已取消".into());
+            guard.jobs.insert(job.id.clone(), job.clone());
+            drop(guard);
+            emit_job(app, &job);
+            return Ok(());
+        }
+    }
+    if let Some(pos) = guard.pending.iter().position(|i| i.job.id == job_id) {
+        if let Some(mut item) = guard.pending.remove(pos) {
+            item.cancel.store(true, Ordering::Release);
+            item.job.status = JobStatus::Canceled;
+            item.job.error = Some("已取消".into());
+            guard.jobs.insert(item.job.id.clone(), item.job.clone());
+            drop(guard);
+            emit_job(app, &item.job);
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+pub fn cancel_series(app: &AppHandle, source_id: &str, video_id: i64) -> Result<(), String> {
+    let ids: Vec<String> = {
+        let guard = QUEUE.lock().map_err(|_| "下载队列锁失败".to_string())?;
+        guard
+            .jobs
+            .values()
+            .filter(|j| {
+                j.source_id == source_id
+                    && j.video_id == video_id
+                    && matches!(j.status, JobStatus::Queued | JobStatus::Fetching | JobStatus::Remuxing)
+            })
+            .map(|j| j.id.clone())
+            .collect()
+    };
+    for id in ids {
+        cancel_job(app, &id)?;
+    }
+    Ok(())
+}
+
+/// Cancel active/pending jobs and drop all job history entries for an episode.
+pub fn purge_episode(source_id: &str, video_id: i64, ep: u32) -> Result<(), String> {
+    let mut guard = QUEUE.lock().map_err(|_| "下载队列锁失败".to_string())?;
+    if let Some(active) = guard.active.as_ref() {
+        if active.job.source_id == source_id && active.job.video_id == video_id && active.job.ep == ep {
+            active.cancel.store(true, Ordering::Release);
+        }
+    }
+    guard.pending.retain(|item| {
+        let matched = item.job.source_id == source_id && item.job.video_id == video_id && item.job.ep == ep;
+        if matched {
+            item.cancel.store(true, Ordering::Release);
+        }
+        !matched
+    });
+    guard
+        .jobs
+        .retain(|_, j| !(j.source_id == source_id && j.video_id == video_id && j.ep == ep));
+    Ok(())
+}
+
+/// Cancel active/pending jobs and drop all job history entries for a series.
+pub fn purge_series(source_id: &str, video_id: i64) -> Result<(), String> {
+    let mut guard = QUEUE.lock().map_err(|_| "下载队列锁失败".to_string())?;
+    if let Some(active) = guard.active.as_ref() {
+        if active.job.source_id == source_id && active.job.video_id == video_id {
+            active.cancel.store(true, Ordering::Release);
+        }
+    }
+    guard.pending.retain(|item| {
+        let matched = item.job.source_id == source_id && item.job.video_id == video_id;
+        if matched {
+            item.cancel.store(true, Ordering::Release);
+        }
+        !matched
+    });
+    guard
+        .jobs
+        .retain(|_, j| !(j.source_id == source_id && j.video_id == video_id));
+    Ok(())
+}
+
+fn spawn_worker(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let next = {
+                let mut guard = match QUEUE.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                if let Some(item) = guard.pending.pop_front() {
+                    guard.active = Some(item.clone());
+                    Some(item)
+                } else {
+                    guard.active = None;
+                    guard.running = false;
+                    None
+                }
+            };
+            let Some(item) = next else { break };
+            run_one(app.clone(), item).await;
+            if let Ok(mut guard) = QUEUE.lock() {
+                guard.active = None;
+            }
+        }
+    });
+}
+
+async fn run_one(app: AppHandle, item: QueuedItem) {
+    let mut job = item.job.clone();
+    if item.cancel.load(Ordering::Acquire) {
+        job.status = JobStatus::Canceled;
+        job.error = Some("已取消".into());
+        update_job(&app, job);
+        return;
+    }
+
+    job.status = JobStatus::Fetching;
+    update_job(&app, job.clone());
+
+    let api = app.state::<Api>();
+    let play = match api
+        .source_call("playback", json!({ "id": job.video_id, "ep": job.ep }))
+        .await
+    {
+        Ok(mut info) => {
+            normalize_play_info(&mut info);
+            info
+        }
+        Err(e) => {
+            job.status = JobStatus::Error;
+            job.error = Some(redact_err(&e));
+            update_job(&app, job);
+            return;
+        }
+    };
+
+    let Some(stream_url) = pick_play_url(&play, job.prefer_hevc) else {
+        job.status = JobStatus::Error;
+        job.error = Some("无可用播放地址".into());
+        update_job(&app, job);
+        return;
+    };
+
+    // Direct MP4/progressive — copy file without remux.
+    let is_hls = stream_url.contains(".m3u8") || stream_url.contains("m3u8?");
+    let root = match super::INDEX.root() {
+        Ok(r) => r,
+        Err(e) => {
+            job.status = JobStatus::Error;
+            job.error = Some(e);
+            update_job(&app, job);
+            return;
+        }
+    };
+    let _ = std::fs::create_dir_all(&root);
+
+    let folder_name = allocate_folder(&job.title, job.video_id, &root);
+    let series_dir = match ensure_series_folder(&root, &folder_name) {
+        Ok(p) => p,
+        Err(e) => {
+            job.status = JobStatus::Error;
+            job.error = Some(e);
+            update_job(&app, job);
+            return;
+        }
+    };
+
+    if let Some(ref cover) = job.cover_url {
+        let poster = series_dir.join("poster.jpg");
+        let _ = fetch_poster_jpeg(cover, &poster).await;
+    }
+    let _ = write_series_nfo(
+        &series_dir,
+        &SeriesNfo {
+            title: job.title.clone(),
+            plot: job.description.clone().unwrap_or_default(),
+            tags: job.tags.clone(),
+            score: job.score,
+            author: job.author.clone(),
+            episode_count: job.episode_count,
+            finished: job.finished,
+        },
+    );
+
+    let file_name = episode_filename(&job.title, job.ep);
+    let output = series_dir.join(&file_name);
+    let hls_pack = output.with_extension("").join("index.m3u8");
+    if output.is_file() {
+        finalize_done(&app, &job, &folder_name, &file_name, output.metadata().map(|m| m.len()).unwrap_or(0));
+        return;
+    }
+    if hls_pack.is_file() {
+        let rel = format!(
+            "{}/index.m3u8",
+            output.file_stem().and_then(|s| s.to_str()).unwrap_or("episode")
+        );
+        finalize_done(
+            &app,
+            &job,
+            &folder_name,
+            &rel,
+            hls_pack.metadata().map(|m| m.len()).unwrap_or(0),
+        );
+        return;
+    }
+
+    // Stage temp segments inside app cache (native fs, no colons in path) instead of the
+    // user's public download root (Android FUSE/FAT32 rejects `:` with EPERM).
+    let work_base = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("dl-work");
+    let safe_work = format!(
+        "w_{}_{}_{}",
+        job.video_id,
+        job.ep,
+        JOB_SEQ.fetch_add(1, Ordering::AcqRel)
+    );
+    let work_dir = work_base.join(safe_work);
+    let cancel = item.cancel.clone();
+    let app_progress = app.clone();
+    let job_id = job.id.clone();
+    let progress = ProgressFn {
+        inner: Arc::new(move |done, total, bytes| {
+            if let Ok(mut guard) = QUEUE.lock() {
+                if let Some(j) = guard.jobs.get_mut(&job_id) {
+                    j.done_parts = done;
+                    j.total_parts = total;
+                    j.bytes = bytes;
+                    j.status = JobStatus::Fetching;
+                    let snap = j.clone();
+                    drop(guard);
+                    emit_job(&app_progress, &snap);
+                }
+            }
+        }),
+    };
+
+    let result = if is_hls {
+        job.status = JobStatus::Fetching;
+        update_job(&app, job.clone());
+        let remux_app = app.clone();
+        let remux_id = job.id.clone();
+        // Switch status when remux begins — approximated after fetch returns into remux call inside download_stream.
+        let fetch = download_stream_to_mp4(
+            &stream_url,
+            &work_dir,
+            &output,
+            cancel.clone(),
+            Some(progress),
+        )
+        .await;
+        if fetch.is_ok() {
+            if let Ok(mut guard) = QUEUE.lock() {
+                if let Some(j) = guard.jobs.get_mut(&remux_id) {
+                    j.status = JobStatus::Remuxing;
+                    let snap = j.clone();
+                    drop(guard);
+                    emit_job(&remux_app, &snap);
+                }
+            }
+        }
+        fetch
+    } else {
+        // Progressive / MP4 URL: download bytes directly.
+        match crate::net::fetch_bytes(&stream_url).await {
+            Ok((_ctype, bytes)) => {
+                if cancel.load(Ordering::Acquire) {
+                    Err("已取消".into())
+                } else {
+                    let part = output.with_extension("mp4.part");
+                    match std::fs::write(&part, &bytes)
+                        .and_then(|_| std::fs::rename(&part, &output))
+                    {
+                        Ok(()) => Ok(bytes.len() as u64),
+                        Err(e) => {
+                            let _ = std::fs::remove_file(&part);
+                            Err(format!("写入文件失败：{e}"))
+                        }
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        }
+    };
+
+    let _ = std::fs::remove_dir_all(&work_dir);
+
+    match result {
+        Ok(bytes) => {
+            if cancel.load(Ordering::Acquire) {
+                let _ = std::fs::remove_file(&output);
+                let _ = std::fs::remove_dir_all(output.with_extension(""));
+                job.status = JobStatus::Canceled;
+                job.error = Some("已取消".into());
+                update_job(&app, job);
+                return;
+            }
+            let marker = output.with_extension("mp4.actual");
+            let actual_name = std::fs::read_to_string(&marker)
+                .ok()
+                .map(|s| s.trim().replace('\\', "/"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| file_name.clone());
+            let _ = std::fs::remove_file(&marker);
+            finalize_done(&app, &job, &folder_name, &actual_name, bytes);
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&output);
+            let _ = std::fs::remove_dir_all(output.with_extension(""));
+            let _ = std::fs::remove_file(output.with_extension("mp4.actual"));
+            if e.contains("取消") || cancel.load(Ordering::Acquire) {
+                job.status = JobStatus::Canceled;
+                job.error = Some("已取消".into());
+            } else {
+                job.status = JobStatus::Error;
+                job.error = Some(redact_err(&e));
+            }
+            update_job(&app, job);
+        }
+    }
+}
+
+fn finalize_done(app: &AppHandle, job: &DownloadJob, folder: &str, file_name: &str, bytes: u64) {
+    let vod_key = episode_key(&job.source_id, job.video_id, job.ep);
+    let series = SeriesRecord {
+        source_id: job.source_id.clone(),
+        video_id: job.video_id,
+        title: job.title.clone(),
+        folder: folder.to_string(),
+        cover_url: job.cover_url.clone(),
+        has_poster: true,
+    };
+    let _ = super::INDEX.upsert_series(series);
+    let episode = EpisodeRecord {
+        source_id: job.source_id.clone(),
+        video_id: job.video_id,
+        ep: job.ep,
+        title: job.title.clone(),
+        folder: folder.to_string(),
+        file_name: file_name.to_string(),
+        prefer_hevc: job.prefer_hevc,
+        bytes,
+        completed_at: now_unix(),
+        vod_key: vod_key.clone(),
+    };
+    let _ = super::INDEX.upsert_episode(episode);
+
+    let mut done = job.clone();
+    done.status = JobStatus::Done;
+    done.bytes = bytes;
+    done.done_parts = 1;
+    done.total_parts = 1;
+    done.error = None;
+    update_job(app, done);
+}
+
+fn redact_err(msg: &str) -> String {
+    crate::net::redact_error_proxy_auth(msg)
+}

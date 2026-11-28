@@ -2,6 +2,7 @@ mod api;
 mod apple_proxy;
 mod authors;
 mod cache;
+mod downloads;
 mod env;
 #[cfg(target_os = "ios")]
 mod ios_layout;
@@ -192,6 +193,7 @@ pub fn run() {
                 cache::bind(&dir);
                 playback_log::bind(&dir);
                 source::bind(&dir);
+                downloads::bind(&dir);
                 let state: tauri::State<Api> = app.state();
                 state.session.bind(dir);
             }
@@ -235,7 +237,7 @@ pub fn run() {
                 let resource = url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
                     .find(|(key, _)| key == "u")
                     .map(|(_, value)| playback_log::resource_id(&value));
-                let route = match request.uri().path() { "/hls" => "playlist", "/seg" => "segment_or_key", "/img" => "image", _ => "unknown" };
+                let route = match request.uri().path() { "/hls" => "playlist", "/seg" => "segment_or_key", "/img" => "image", "/vod" => "vod", _ => "unknown" };
                 let range = request.headers().get("Range").and_then(|v| v.to_str().ok())
                     .filter(|v| v.len() <= 100 && v.bytes().all(|b| b.is_ascii_digit() || b"bytes=,- ".contains(&b)));
                 let origin_kind = match request_origin.as_deref() { None => "missing", Some("null") => "null", Some(origin) if allowed_frontend_origin(origin) => "app", _ => "other" };
@@ -243,8 +245,8 @@ pub fn run() {
             }
             // 部分 Android WebView 在拦截 http://<scheme>.localhost 时给不出 Origin（或给空串），
             // 严格模式下会被误判成外部来源直接 403 —— 这就是「接口通了、m3u8 却立刻 networkError」。
-            // 这条通道只通向 media::handle 的 /img /hls /seg，后端仍按严格模式做 SSRF 校验，
-            // 所以缺 Origin 放行不等于开了个开放代理。
+            // 这条通道只通向 media::handle 的 /img /hls /seg 与 downloads::serve_vod，
+            // 后端仍按严格模式做 SSRF 校验，所以缺 Origin 放行不等于开了个开放代理。
             let origin_ok = match request_origin.as_deref() {
                 // WebView 拦截自定义协议时可能是 None、空串，甚至字面量 "null"（sandbox 语义）
                 None | Some("") | Some("null") => true,
@@ -277,7 +279,11 @@ pub fn run() {
             // （Windows/Android 是 http://<scheme>.localhost，macOS/iOS/Linux 是 <scheme>://localhost）。
             // 它同时是 m3u8 分片/key 改写用的前缀，必须与前端 src/shared/api/api.ts 的 LOCAL 一致。
             tauri::async_runtime::spawn(async move {
-                let mut resp = media::handle(&path, &query, media::LOCAL_ORIGIN, range.as_deref()).await;
+                let mut resp = if path == "/vod" {
+                    downloads::serve_vod(&query, range.as_deref(), media::LOCAL_ORIGIN).await
+                } else {
+                    media::handle(&path, &query, media::LOCAL_ORIGIN, range.as_deref()).await
+                };
                 if let Some(origin) =
                     request_origin.and_then(|s| tauri::http::HeaderValue::from_str(&s).ok())
                 {
@@ -344,6 +350,18 @@ pub fn run() {
             api::platform::cache_stats,
             api::platform::cache_clear,
             api::platform::cache_set_limit,
+            downloads::download_root,
+            downloads::download_root_presets,
+            downloads::download_set_root,
+            downloads::download_pick_root,
+            downloads::download_open_root,
+            downloads::download_enqueue,
+            downloads::download_list,
+            downloads::download_cancel,
+            downloads::download_cancel_series,
+            downloads::download_delete_episode,
+            downloads::download_delete_series,
+            downloads::download_episode_status,
             api::feed::api_posts,
             api::feed::api_post,
             api::feed::api_post_playback,

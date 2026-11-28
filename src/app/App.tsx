@@ -39,6 +39,8 @@ const AuthorsPage = lazy(() => import("../features/authors/AuthorsPage").then(mo
 const TagPage = lazy(() => import("../features/discover/Discover").then(module => ({ default: module.TagPage })));
 const FollowingPage = lazy(() => import("../features/account/User").then(module => ({ default: module.FollowingPage })));
 const UserPage = lazy(() => import("../features/account/User").then(module => ({ default: module.UserPage })));
+const DownloadsPage = lazy(() => import("../features/downloads/DownloadsPage"));
+const LocalPlayerPage = lazy(() => import("../features/downloads/LocalPlayerPage"));
 
 function PageLoading() {
   return <div className="absolute inset-0 grid place-items-center bg-bg"><Loader label={tr("页面加载中")} /></div>;
@@ -363,6 +365,18 @@ function StackPageContent({ page, onBack, wide, top, bottomInset, loginOpen }: {
   if (page.kind === "authors") return capabilities.catalog.authors ? <AuthorsPage onBack={onBack} wide={wide} /> : unsupported;
   if (page.kind === "following") return capabilities.account ? <FollowingPage onBack={onBack} wide={wide} /> : unsupported;
   if (page.kind === "user") return capabilities.catalog.authors || capabilities.account ? <UserPage id={page.id} name={page.name} onBack={onBack} wide={wide} /> : unsupported;
+  if (page.kind === "downloads") return <DownloadsPage onBack={onBack} />;
+  if (page.kind === "localPlay") {
+    return (
+      <LocalPlayerPage
+        title={page.title}
+        ep={page.ep}
+        vodKey={page.vodKey}
+        videoId={page.videoId}
+        onBack={onBack}
+      />
+    );
+  }
   return null;
 }
 

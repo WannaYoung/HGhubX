@@ -7,6 +7,7 @@ import { exitApp } from "../shared/lib/appLifecycle";
 import { runBack } from "../shared/lib/back";
 import { usePendingDeepLink } from "../shared/lib/deepLink";
 import { AppProvider, useStore } from "../shared/model/store";
+import { DownloadProvider } from "../features/downloads/DownloadProvider";
 import { initAutoLine } from "../shared/network/autoLine";
 import { tr, useLocale } from "../shared/i18n";
 import { Button } from "../shared/ui/ios/controls";
@@ -170,5 +171,11 @@ function SourceGate() {
 
 /** Account restore, line probes and content requests begin only after agreement and source activation. */
 export default function AcceptedApp() {
-  return <AppProvider><SourceGate /></AppProvider>;
+  return (
+    <AppProvider>
+      <DownloadProvider>
+        <SourceGate />
+      </DownloadProvider>
+    </AppProvider>
+  );
 }

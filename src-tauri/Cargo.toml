@@ -97,6 +97,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 # 桌面端系统协议（hghubx://）注册、macOS OpenURL 回调与单实例转发（移动端仍由各自 Manifest/Info.plist 承接）。
 tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = { version = "=2.5.5", features = ["deep-link"] }
+# 下载目录选择（仅桌面；移动端使用应用默认 downloads 目录）。
+rfd = { version = "0.15", default-features = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # 读 HKCU Internet Settings 判断系统代理是否启用（只报 bool，地址交给 reqwest system-proxy）。

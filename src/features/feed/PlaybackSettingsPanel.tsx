@@ -1,11 +1,12 @@
 import { Button, SegmentedControl, Surface } from "../../shared/ui/ios/controls";
 import { Toggle } from "../../shared/ui/ui";
-import { IBoltF, IClock, IClose, IExpand } from "../../shared/ui/icons";
+import { IBoltF, IClock, IClose, IDownload, IExpand } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
+import { downloadProgressLabel, useDownloadsOptional } from "../downloads/DownloadProvider";
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, portraitFit, onPortraitFit, onClose }: {
+export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, portraitFit, onPortraitFit, onClose, videoId, ep, title, coverUrl, description, tags, score, author, episodeCount, finished }: {
   rate: number;
   onRate: (rate: number) => void;
   preferHevc: boolean;
@@ -13,7 +14,27 @@ export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, 
   portraitFit: "contain" | "cover";
   onPortraitFit: (fit: "contain" | "cover") => void;
   onClose: () => void;
+  videoId?: number;
+  ep?: number;
+  title?: string;
+  coverUrl?: string | null;
+  description?: string | null;
+  tags?: string[];
+  score?: number | null;
+  author?: string | null;
+  episodeCount?: number | null;
+  finished?: boolean | null;
 }) {
+  const downloads = useDownloadsOptional();
+  const state = videoId != null && ep != null ? downloads?.episodeState(videoId, ep) : null;
+  const done = Boolean(state?.done);
+  const active = Boolean(state?.job && (state.job.status === "queued" || state.job.status === "fetching" || state.job.status === "remuxing"));
+  const downloadLabel = done
+    ? tr("已下载")
+    : active
+      ? downloadProgressLabel(state?.job)
+      : tr("下载本集");
+
   return <div className="playback-settings-sheet">
     <header className="playback-settings-header">
       <div><h2>{tr("播放设置")}</h2><p>{tr("不影响当前播放进度")}</p></div>
@@ -21,6 +42,35 @@ export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, 
     </header>
     <div className="playback-settings-list">
       <Surface className="ios-setting-group playback-settings-group">
+        {downloads && videoId != null && ep != null && (
+          <div className="ios-settings-row playback-setting-row">
+            <span className="ios-setting-icon"><IDownload size={16} /></span>
+            <div className="flex-1 min-w-0">
+              <div className="text-[14px] text-on">{tr("下载本集")}</div>
+              <div className="text-[12px] text-mut">{downloadLabel}</div>
+            </div>
+            <Button
+              disabled={done || active}
+              className="ios-filter-pill !min-h-8 px-3 text-[12px]"
+              onClick={() => {
+                void downloads.enqueue({
+                  videoId,
+                  title: title || tr("未命名"),
+                  coverUrl,
+                  episodes: [ep],
+                  description,
+                  tags,
+                  score,
+                  author,
+                  episodeCount,
+                  finished,
+                });
+              }}
+            >
+              {done ? tr("已完成") : active ? tr("进行中") : tr("下载")}
+            </Button>
+          </div>
+        )}
         <div className="ios-settings-row playback-setting-row">
           <span className="ios-setting-icon"><IBoltF size={16} /></span>
           <div className="flex-1 min-w-0">

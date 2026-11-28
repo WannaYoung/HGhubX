@@ -315,7 +315,20 @@ export function FeedPlayerShellChrome({
           <div className="desktop-dock-inner">
             <Suspense fallback={<PanelFallback />}>
               {panel === "detail" ? detailBody(() => setPanel(null)) : panel === "episodes" && capabilities.detail.episodes ? (
-                <EpisodesPanel videoId={curId} episodes={episodes} current={curEp} onPick={pickEp} onClose={() => setPanel(null)} />
+                <EpisodesPanel
+                  videoId={curId}
+                  title={meta.title}
+                  coverUrl={meta.cover}
+                  description={meta.desc}
+                  tags={meta.tags}
+                  score={meta.score}
+                  author={meta.author}
+                  finished={meta.finished}
+                  episodes={episodes}
+                  current={curEp}
+                  onPick={pickEp}
+                  onClose={() => setPanel(null)}
+                />
               ) : panel === "comments" && capabilities.detail.comments ? (
                 <CommentsPanel videoId={curId} ep={curEp} total={meta.comment} kind={kind} onClose={() => setPanel(null)} />
               ) : null}
@@ -329,6 +342,9 @@ export function FeedPlayerShellChrome({
               rate={rate} onRate={(value) => { setRate(value); videoRef.current?.rate(value); }}
               preferHevc={preferHevc} onPreferHevc={setPreferHevc}
               portraitFit={portraitFit} onPortraitFit={setPortraitFit}
+              videoId={curId} ep={curEp} title={meta.title} coverUrl={meta.cover}
+              description={meta.desc} tags={meta.tags} score={meta.score} author={meta.author}
+              episodeCount={episodes.length} finished={meta.finished}
               onClose={() => setPanel(null)} />
           </Sheet>
 
@@ -378,7 +394,21 @@ export function FeedPlayerShellChrome({
                   <PanelSwipeArea panel={panel} onChange={setPanel} rotated={rotated} allowPullDownClose={!landscapeStage}>
                     <Suspense fallback={<PanelFallback />}>
                       {panel === "episodes" ? (
-                        <EpisodesPanel bare videoId={curId} episodes={episodes} current={curEp} onPick={pickEp} onClose={() => setPanel(null)} />
+                        <EpisodesPanel
+                          bare
+                          videoId={curId}
+                          title={meta.title}
+                          coverUrl={meta.cover}
+                          description={meta.desc}
+                          tags={meta.tags}
+                          score={meta.score}
+                          author={meta.author}
+                          finished={meta.finished}
+                          episodes={episodes}
+                          current={curEp}
+                          onPick={pickEp}
+                          onClose={() => setPanel(null)}
+                        />
                       ) : detailBody()}
                     </Suspense>
                   </PanelSwipeArea>

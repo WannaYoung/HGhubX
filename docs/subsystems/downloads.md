@@ -1,0 +1,63 @@
+# 离线下载
+
+## 责任与边界
+
+下载子系统负责单集/整剧入队、HLS 分片拉取、ffmpeg 转封装为 MP4、下载索引与受限本地点播（`/vod`）。
+不改写在线播放主路径（`requestPlay` / `VideoSurface` / `/hls` `/seg` 契约）。
+
+不在这里负责：TV 版 UI、底栏 tab、把下载目录纳入「清理缓存」。
+
+## 事实来源
+
+- Rust：[`src-tauri/src/downloads/`](../../src-tauri/src/downloads/)（`queue` / `hls_job` / `remux` / `index` / `layout` / `commands`）
+- 前端：[`src/features/downloads/`](../../src/features/downloads/)
+- 薄挂钩：选集面板下载菜单、播放设置「下载本集」、我的「收藏 / 历史 / 下载」三 tab、设置「本地数据」、`Page` kind `downloads` / `localPlay`
+- 协议：`lib.rs` / `linux_http.rs` 对 `/vod?k=` 走 `downloads::serve_vod`
+
+## 目录规范
+
+用户可选下载根目录：
+
+- 桌面：原生文件夹选择器
+- Android：常用公开目录预设（`Download` / `Movies` / `Documents` / `HGhubX`），默认不落在 `/data/user/0/...`
+- 其它：应用默认目录（iOS 优先 Documents）
+
+```text
+{root}/{剧名}/
+  poster.jpg
+  {剧名}.nfo          # Kodi/Jellyfin <tvshow>：简介、标签、评分等
+  {剧名}_S01E01.mp4
+```
+
+NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；文件名用清洗后的剧名，与文件夹同名。
+
+索引保存在 `{app_data_dir}/download-index.json`（相对 root 的路径），避免用户挪目录后丢元数据映射。
+
+## 选集下载交互
+
+选集顶栏「下载」打开菜单：当前集 / 整剧（未下载）/ 多选。多选模式下点集数勾选，底栏「下载选中」。格上只显示已下载/进行中角标，不再每格挂独立下载按钮。
+
+## 状态转换
+
+`queued → fetching → remuxing → done | error | canceled`
+
+并发：单 worker。整剧入队即多集依次执行。
+
+## 失败行为
+
+- 有 ffmpeg：转封装为 `{剧名}_S01Exx.mp4`
+- 无 ffmpeg（常见于 Android）：先 AES-128 解密；fMP4 直接拼接为 `.mp4`；MPEG-TS 通过内置纯 Rust `ts2mp4` 转封装为单文件 `{剧名}_S01Exx.mp4`（支持 H.264/HEVC + AAC）；仅在解析失败时才兜底落盘本地片包 `{剧名}_S01Exx/index.m3u8`
+- 无播放地址 / 拉流失败：脱敏错误写入任务，可再入队
+- `/vod` 仅映射索引内文件及其同目录安全分片名，越界 403
+
+## 清缓存
+
+`cache_clear` 只清 WebView/媒体内存缓存，**永不删除**下载根目录。设置页文案已声明保留已下载剧集。
+
+## 验证
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib downloads::
+```
+
+手动：单集下载 → 检查目录结构 → 断网从「已下载」播放；整剧取消；清缓存后文件仍在。

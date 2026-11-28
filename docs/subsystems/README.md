@@ -16,6 +16,7 @@
 | 网络、代理与媒体 | [network-proxy-media.md](network-proxy-media.md) | 客户端缓存、系统代理、DNS、重定向、媒体解密与代理 |
 | 平台壳 | [platform-shells.md](platform-shells.md) | iOS、macOS、Linux、Windows、Android 的 `cfg` 与本地传输 |
 | 存储与偏好 | [storage-and-preferences.md](storage-and-preferences.md) | `hghubx_*`、旧键迁移、账号/会话作用域、清缓存 |
+| 离线下载 | [downloads.md](downloads.md) | 单集/整剧下载、MP4 落盘、受限 `/vod`、清缓存隔离 |
 | 构建与发布 | [build-release.md](build-release.md) | pnpm/Tauri 构建、CI、版本同步、iOS/Android 产物 |
 
 ## 更新规则

@@ -366,6 +366,8 @@ pub async fn clear_all(webview: &tauri::Webview) -> Result<CacheClearReport, Str
     let app = webview.app_handle();
     let before = cache_stats(app).used_bytes;
     crate::media::clear_caches();
+    // Intentionally never touch the offline download root (`app_data_dir/downloads`
+    // or a user-chosen directory tracked by `downloads::INDEX`).
     if let Ok(cache_dir) = app.path().app_cache_dir() {
         crate::updater::cleanup_tv_updates(&cache_dir);
     }

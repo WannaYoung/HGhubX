@@ -22,6 +22,7 @@ src/
 │   ├── category/            分类与频道页
 │   ├── discover/            专题与标签页
 │   ├── feed/                首页、列表播放、详情面板、标签门、触屏长按
+│   ├── downloads/           离线下载管理页、队列 Provider 与本地点播
 │   ├── playback/            播放器、控制条、seek、恢复与媒体传输
 │   ├── posts/               图文列表、正文页与热度数据处理
 │   ├── search/              搜索、排行榜、标签与列表内搜索
@@ -73,7 +74,7 @@ external store，由多个页面共享，而非设置页私有状态。
 
 ## Rust 与验证文件
 
-`src-tauri/src/api/`、`net/`、`media/`、`lines/`、`source/` 分别承载命令、网络、媒体协议、
+`src-tauri/src/api/`、`net/`、`media/`、`downloads/`、`lines/`、`source/` 分别承载命令、网络、媒体协议、离线下载、
 源驱动线路选择与 QuickJS 视频源沙箱/验签/局域网推源；`authors.rs` 承载作者目录命令。
 平台壳、会话、缓存和安全策略仍保留在 `src-tauri/src/` 顶层；没有创建 `platform/` 或
 `state/` 目录。完整调用路径见各子系统页。

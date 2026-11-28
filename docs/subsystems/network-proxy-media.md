@@ -82,7 +82,7 @@
 5. 媒体下载统一走 `fetch_bytes()`：`get_with_dns()` 取字节，失败时按
    `media_dns::eligible()` 判断是否切换公网 DNS。只对 HTTPS 域名、DNS/timeout/transport
    类错误回退；403/404/503 或地址策略拒绝不回退。成功的公网 DNS 路由按 host 记住 30 秒。
-6. `media::handle()` 接受 `/img?u=`、`/hls?u=`、`/seg?u=`。当激活源通过 `manifest.media.imageDecrypt`
+6. `media::handle()` 接受 `/img?u=`、`/hls?u=`、`/seg?u=`；离线点播另见 [`downloads.md`](downloads.md) 的受限 `/vod?k=`（不经 `media::handle` 转发任意路径）。当激活源通过 `manifest.media.imageDecrypt`
    声明解密参数且响应字节不是已知图片魔数时，`/img` 使用该参数执行 AES-128-CBC 解密并校验图片魔数；
    明文 JPEG/PNG/GIF/WebP 直接透传；未声明解密参数且非图片魔数时直接报错，不在壳内内置默认密钥。
    `/hls` 拉清单（以及 `/seg` 遇到嵌套子清单）时，在把 variant、key、init、part、media 等 URI 改写到本地
@@ -123,7 +123,7 @@
 - 不使用自动重定向。每一跳都要重新检查 scheme、主机/IP、DNS 和固定地址；视频源 `host.fetch` 还会逐跳校验目标属于 `manifest.network`（`origins` / `publishOrigins`）白名单，代理路径也必须保留逐跳检查，不能把安全判断交给代理。
 - 只有 `reqwest` 的 `system-proxy` feature 能读取 Windows/macOS 固定系统代理；PAC 不支持。
   Android 的系统 Wi-Fi 代理不生效，只有 VPN/TUN 或显式 `HGHUBX_PROXY`。
-- 媒体路由是有限入口，不是开放代理：只允许 `/img`、`/hls`、`/seg`，只接受 `u=` 目标，
+- 媒体路由是有限入口，不是开放代理：只允许 `/img`、`/hls`、`/seg`（及索引映射的 `/vod`），只接受 `u=`/`k=` 目标，
   不接受任意 path/host。不得把 iOS capability 端口或 Linux 17650 扩成通用转发。
 - 播放列表和分片缓存有上限；缓存键包含请求作用域（严格模式 + 媒体配置代次），旧配置的
   在途响应不能写进新作用域。

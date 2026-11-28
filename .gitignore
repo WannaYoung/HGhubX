@@ -8,6 +8,7 @@ dist-ssr/
 test-results/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/sidecars/android/
 # Android TV 临时覆盖配置（由 build-android-tv.mjs / tv.yml 生成）
 src-tauri/tauri.android.conf.json
 *.local

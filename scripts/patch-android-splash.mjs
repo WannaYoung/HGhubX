@@ -16,7 +16,7 @@
  *   （tauri.conf.json 的 beforeBuildCommand 已自动调用，一般不用手动跑）
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -154,10 +154,33 @@ if (existsSync(manifestPath)) {
       `    <uses-permission android:name="android.permission.VIBRATE" />\n    $1`,
     );
   }
+  if (!/android\.permission\.MANAGE_EXTERNAL_STORAGE/.test(updatedManifest)) {
+    updatedManifest = updatedManifest.replace(
+      /(<application\b)/,
+      `    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    $1`,
+    );
+  }
+  if (!/android:extractNativeLibs\s*=/.test(updatedManifest)) {
+    updatedManifest = updatedManifest.replace(
+      /<application\b/,
+      `<application\n        android:extractNativeLibs="true"`,
+    );
+  }
   if (updatedManifest !== manifestRaw) {
     writeFileSync(manifestPath, updatedManifest);
-    console.log("[splash] Android 已注册 hghubx://import 深链、相机与震动权限");
+    console.log("[splash] Android 已注册 hghubx://import 深链、相机/震动/存储权限与 extractNativeLibs");
   }
+}
+
+// Copy optional Android ffmpeg sidecar binaries (libffmpeg.so) into jniLibs so
+// PackageManager extracts them to nativeLibraryDir with execute permission.
+for (const abi of ["arm64-v8a", "armeabi-v7a", "x86_64"]) {
+  const srcBin = join(root, "src-tauri", "sidecars", "android", abi, "libffmpeg.so");
+  if (!existsSync(srcBin)) continue;
+  const dstDir = join(root, "src-tauri", "gen", "android", "app", "src", "main", "jniLibs", abi);
+  mkdirSync(dstDir, { recursive: true });
+  writeFileSync(join(dstDir, "libffmpeg.so"), readFileSync(srcBin));
+  console.log(`[splash] 已注入 Android ffmpeg sidecar → jniLibs/${abi}/libffmpeg.so`);
 }
 
 // Standard edition (com.hghubx.app): keep edge-to-edge video while exposing
@@ -177,14 +200,19 @@ class MainActivity : TauriActivity() {
 }`;
   const patchedActivity = `package com.hghubx.app
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -271,6 +299,39 @@ class MainActivity : TauriActivity() {
       runOnUiThread {
         try {
           if (!isFinishing && !isDestroyed) moveTaskToBack(true)
+        } catch (_: Throwable) {}
+      }
+      return true
+    }
+
+    @JavascriptInterface
+    fun hasStoragePermission(): Boolean {
+      return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+      } else {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun requestStoragePermission(): Boolean {
+      if (isFinishing || isDestroyed) return false
+      runOnUiThread {
+        try {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+              data = Uri.parse("package:" + packageName)
+            }
+            try {
+              startActivity(intent)
+            } catch (_: Throwable) {
+              startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 1002)
+          }
         } catch (_: Throwable) {}
       }
       return true
@@ -403,6 +464,7 @@ class MainActivity : TauriActivity() {
     "fd5f83e7377db5344964105d5a5eeaf332c598080ac1820c07e596c65b9f60e4",
     "875364ca6c68491074b33fb2eb1f222432d312c432a90972e949d0f0b2a76a92",
     "9abb4b0208333437310900b1fc5b1bf19d83db44d77dcdd14ae0158f2b9b4ff0",
+    "1cdbf16f3740c43773978ac08d2e8d3856698cf453253a61271cef579938df74",
   ]);
   if (![templateActivity, patchedActivity].some((expected) => normalize(expected) === normalized) &&
       !previousPatchedHashes.has(createHash("sha256").update(normalized).digest("hex"))) {

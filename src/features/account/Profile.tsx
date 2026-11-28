@@ -18,6 +18,7 @@ import { triggerHaptic } from "../../shared/lib/haptics";
 import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
 import { registerOverlayBack } from "../../shared/lib/back";
 import TvQrSyncModal from "../settings/TvQrSyncModal";
+import { DownloadsPanel } from "../downloads/DownloadsPanel";
 
 /* Account changes discard cached details synchronously, before another account can paint. */
 export default function Profile({ wide, active = true }: { wide: boolean; active?: boolean }) {
@@ -33,7 +34,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
     clearHistory, removeHistory, push, accountSync, syncAccount, accountGeneration,
     capabilities, setTab: setAppTab,
   } = useStore();
-  const [tab, setTab] = useState<"fav" | "history">("fav");
+  const [tab, setTab] = useState<"fav" | "history" | "downloads">("fav");
   const [scanOpen, setScanOpen] = useState(false);
   const [favKind, setFavKind] = useState<"video" | "post">("video");
   const [favFilter, setFavFilter] = useState<FavoriteWatchFilter>("all");
@@ -70,13 +71,13 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState("");
   const removalPending = useRef(false);
-  const tabIndex = tab === "fav" ? 0 : 1;
+  const tabIndex = tab === "fav" ? 0 : tab === "history" ? 1 : 2;
   const tabSwipe = useTabSwipe<HTMLDivElement>({
     rootRef: scrollRef,
     tabIndex,
-    tabCount: 2,
+    tabCount: 3,
     onTabChange: index => {
-      const next = index === 0 ? "fav" : "history";
+      const next = index === 0 ? "fav" : index === 1 ? "history" : "downloads";
       if (next === tab) return;
       setTab(next);
       setSelectedIds([]);
@@ -758,12 +759,18 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           </CollectionLinks>
         )}
 
-        {/* 我的内容 */}
+        {/* 我的内容：收藏 / 历史 / 下载 */}
         <SegmentedControl className="mt-4 shrink-0" aria-label={tr("我的内容")} activeIndex={tabIndex}>
-          {([["fav", tr("我的收藏")], ["history", tr("观看历史")]] as const).map(([k, l]) => (
+          {([["fav", tr("收藏")], ["history", tr("历史")], ["downloads", tr("下载")]] as const).map(([k, l]) => (
             <Button aria-pressed={tab === k} key={k} onClick={() => { setTab(k); setSelectedIds([]); }}>{l}</Button>
           ))}
         </SegmentedControl>
+
+        {tab === "downloads" ? (
+          <div className="mt-3 flex-1">
+            <DownloadsPanel embedded />
+          </div>
+        ) : null}
 
         {tab === "fav" && !favoriteStateUnknown && (favs.length > 0 || (capabilities.posts && (postFavs.length > 0 || favKind === "post"))) && (
           <div className="mt-2.5 shrink-0 flex items-center gap-2" role="group" aria-label={tr("收藏内容类型")}>
@@ -861,18 +868,18 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             </div>
           </div>
         )}
-        {filteringHydrating && (
+        {tab === "fav" && filteringHydrating && (
           <span role="status" className="mt-1 shrink-0 block text-[12px] text-mut">{tr("正在加载全部收藏详情…")}</span>
         )}
 
-        {selectionMode && <div role="region" aria-label={tr("批量管理")} className="sticky top-0 z-20 -mx-1 mt-2 shrink-0 flex items-center gap-2 bg-bg/95 px-1 py-2 text-[13px] backdrop-blur">
+        {tab !== "downloads" && selectionMode && <div role="region" aria-label={tr("批量管理")} className="sticky top-0 z-20 -mx-1 mt-2 shrink-0 flex items-center gap-2 bg-bg/95 px-1 py-2 text-[13px] backdrop-blur">
           <span className="font-semibold text-on">{tr("已选 {0} 项", selectedIds.length)}</span>
           <Button disabled={allSelected} className="ml-auto px-2 text-primary disabled:opacity-40" onClick={selectAll}>{tr("全选")}</Button>
           <Button className="px-2 text-primary" onClick={() => { setSelectedIds([]); setRemoveError(""); }}>{tr("取消")}</Button>
           <Button variant="danger" className="rounded-(--r-ctl) px-3" onClick={() => { setRemoveError(""); setRemoveOpen(true); }}>{tr("移除")}</Button>
         </div>}
 
-        <div ref={favRefreshRegionRef} data-favorite-refresh-region className="mt-3 flex-1" aria-busy={loading || syncingFavorites}>
+        {tab !== "downloads" && <div ref={favRefreshRegionRef} data-favorite-refresh-region className="mt-3 flex-1" aria-busy={loading || syncingFavorites}>
           {tab === "fav" && (pullRefreshing || pullStage !== "idle") && (
             <div ref={pullIndicatorRef} role="status" data-favorite-pull-indicator className="mb-2 flex items-center justify-center gap-2 text-[12px] text-mut overflow-hidden"
               style={{ height: pullRefreshing ? 38 : Math.round(pullDistanceRef.current) }}>
@@ -984,7 +991,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           {cardsCount > 0 && loading && <div className="flex justify-center py-3"><Loader label={tr("加载更多内容")} /></div>}
           {ids.length > 0 && <p role="status" className="mt-3 text-[12px] text-mut">{tr("已显示 {0} / {1} 项{2}", cardsCount, ids.length, user ? tr("账号记录") : tr("本机记录"))}</p>}
           {hasMore && <div ref={sentinelRef} className="h-4" aria-hidden="true" />}
-        </div>
+        </div>}
 
         {isMobile && <div className="shrink-0 text-center text-[12px] text-dim mt-5">{tr("HGhubX {0} · {1} 客户端", APP_VERSION, platform === "android" ? "Android" : platform === "ios" ? "iOS" : platform === "harmony" ? "HarmonyOS" : platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows")}</div>}
         </div>

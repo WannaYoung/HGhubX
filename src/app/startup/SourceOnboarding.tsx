@@ -8,6 +8,8 @@ import { pasteText } from "../../shared/lib/clipboard";
 import { buildDemoOfflinePackageJson } from "../../shared/lib/demoSource";
 import TvQrSyncModal from "../../features/settings/TvQrSyncModal";
 
+const DEFAULT_SOURCE_URL = "https://cdn.jsdelivr.net/npm/hghg-src@latest/hg.json";
+
 export default function SourceOnboarding({
   state,
   onChanged,
@@ -18,7 +20,7 @@ export default function SourceOnboarding({
   onOpenSettings: () => void;
 }) {
   const { toast } = useStore();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(DEFAULT_SOURCE_URL);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [scanOpen, setScanOpen] = useState(false);

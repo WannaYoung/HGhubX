@@ -17,6 +17,7 @@ export type FeedMeta = {
   comment: number;
   collect: number;
   episodes: Episode[];
+  finished?: boolean;
 };
 
 type ActionContext = {

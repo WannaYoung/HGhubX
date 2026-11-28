@@ -11,45 +11,100 @@ import { copyText } from "../../shared/lib/clipboard";
 import { Avatar, Empty } from "../../shared/ui/ui";
 import { IClose, IComment, IHeart, ISendF } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
+import { EpisodeCellBadge, EpisodeDownloadToolbar, useEpisodeDownloadStates } from "../downloads/EpisodeDownloadControls";
 
 /* ================= 选集 ================= */
-export function EpisodesPanel({ episodes, current, onPick, onClose, bare = false }: {
+export function EpisodesPanel({ episodes, current, onPick, onClose, bare = false, videoId, title = "", coverUrl, description, tags, score, author, finished }: {
   videoId: number; episodes: Episode[]; current: number; onPick: (ep: number) => void; onClose: () => void;
   /** 嵌在双栏抽屉里时，隐藏自带的标题栏 */
   bare?: boolean;
+  title?: string;
+  coverUrl?: string | null;
+  description?: string | null;
+  tags?: string[];
+  score?: number | null;
+  author?: string | null;
+  finished?: boolean | null;
 }) {
   const [asc, setAsc] = useState(true);
+  const [picking, setPicking] = useState(false);
+  const [selected, setSelected] = useState<number[]>([]);
   const gridRef = useRef<HTMLDivElement>(null);
   const list = asc ? episodes : [...episodes].reverse();
+  const allEps = useMemo(() => episodes.map((e) => e.ep_num), [episodes]);
+  const states = useEpisodeDownloadStates(videoId, allEps);
   useLayoutEffect(() => {
     const activeEl = gridRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [current, asc, episodes.length]);
+  const showTitle = title || tr("未命名");
+  const toolbar = (
+    <EpisodeDownloadToolbar
+      videoId={videoId}
+      title={showTitle}
+      coverUrl={coverUrl}
+      meta={{ description, tags, score, author, episodeCount: episodes.length, finished }}
+      episodes={allEps}
+      current={current}
+      picking={picking}
+      selected={selected}
+      onPickingChange={setPicking}
+      onSelectedChange={setSelected}
+    />
+  );
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div className="relative flex flex-col h-full min-h-0">
       {bare ? (
         <div className="shrink-0 flex items-center gap-2 px-4 pb-2">
           <span className="text-[12px] text-mut">{tr("共 {0} 集", episodes.length)}</span>
-          <Button onClick={() => setAsc((v) => !v)} className="ml-auto ios-filter-pill !min-h-8 px-3 text-[12px] text-on/90 pressable">{asc ? tr("倒序") : tr("正序")}</Button>
+          <div className="ml-auto flex items-center gap-2">
+            {toolbar}
+            <Button onClick={() => setAsc((v) => !v)} className="ios-filter-pill !min-h-8 px-3 text-[12px] text-on/90 pressable">{asc ? tr("倒序") : tr("正序")}</Button>
+          </div>
         </div>
       ) : (
         <div className="shrink-0 flex items-center gap-2 px-4 py-2 min-h-[52px]">
           <span className="text-[14px] font-bold text-on">{tr("选集")}</span>
           <span className="text-[12px] text-mut">{tr("共 {0} 集", episodes.length)}</span>
-          <Button onClick={() => setAsc((v) => !v)} className="ml-auto ios-filter-pill !min-h-8 px-3 text-[12px] text-on/90 pressable">{asc ? tr("倒序") : tr("正序")}</Button>
-          <Button onClick={onClose} aria-label={tr("关闭")} className="ios-icon-button">
-            <IClose size={15} />
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {toolbar}
+            <Button onClick={() => setAsc((v) => !v)} className="ios-filter-pill !min-h-8 px-3 text-[12px] text-on/90 pressable">{asc ? tr("倒序") : tr("正序")}</Button>
+            <Button onClick={onClose} aria-label={tr("关闭")} className="ios-icon-button">
+              <IClose size={15} />
+            </Button>
+          </div>
         </div>
       )}
-      <div ref={gridRef} className="flex-1 min-h-0 scroll-y px-4 pb-4">
+      <div ref={gridRef} className={`flex-1 min-h-0 scroll-y px-4 ${picking ? "pb-20" : "pb-4"}`}>
         <div className="grid grid-cols-4 gap-2">
-          {list.map((e) => (
-            <Button key={e.ep_num} aria-current={e.ep_num === current ? "true" : undefined} onClick={() => onPick(e.ep_num)}
-              className={`inline-flex items-center justify-center h-10 rounded-(--r-sm) text-[13px] font-semibold tabular-nums pressable ${e.ep_num === current ? "bg-primary text-on-primary" : "bg-s3 text-on/80"}`}>
-              {e.ep_num}
-            </Button>
-          ))}
+          {list.map((e) => {
+            const dl = states.get(e.ep_num) || "idle";
+            const isSelected = selected.includes(e.ep_num);
+            return (
+              <div key={e.ep_num} className="relative">
+                <Button
+                  aria-current={!picking && e.ep_num === current ? "true" : undefined}
+                  aria-pressed={picking ? isSelected : undefined}
+                  onClick={() => {
+                    if (picking) {
+                      if (dl === "done" || dl === "active") return;
+                      setSelected((prev) => prev.includes(e.ep_num) ? prev.filter((x) => x !== e.ep_num) : [...prev, e.ep_num]);
+                      return;
+                    }
+                    onPick(e.ep_num);
+                  }}
+                  className={`w-full inline-flex items-center justify-center h-10 rounded-(--r-sm) text-[13px] font-semibold tabular-nums pressable ${
+                    picking
+                      ? (isSelected ? "bg-primary/20 text-on ring-1 ring-primary" : dl === "done" ? "bg-s3 text-on/50" : "bg-s3 text-on/80")
+                      : (e.ep_num === current ? "bg-primary text-on-primary" : "bg-s3 text-on/80")
+                  }`}
+                >
+                  {e.ep_num}
+                </Button>
+                <EpisodeCellBadge state={picking && isSelected ? "selected" : dl} />
+              </div>
+            );
+          })}
         </div>
         {!episodes.length && <div className="text-center text-[12px] text-dim py-8">{tr("暂无剧集")}</div>}
       </div>
