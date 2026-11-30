@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Button } from "../../shared/ui/ios/controls";
 import { GuideFrame } from "../../shared/ui/ios/overlays";
+import { useStore } from "../../shared/model/store";
 import "../../styles/mobile-hold-guide.css";
 import { tr } from "../../shared/i18n";
 
@@ -19,6 +20,7 @@ export default function MobileHoldGuide({ open, onClose, target, bottomInset }: 
 }
 
 function GuideContent({ target, bottomInset, onClose }: Omit<Props, "open">) {
+  const { holdSlowEnabled } = useStore();
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   useLayoutEffect(() => {
@@ -62,10 +64,11 @@ function GuideContent({ target, bottomInset, onClose }: Omit<Props, "open">) {
     };
   }, [target]);
 
-  const compact = !!layout && layout.targetWidth > layout.targetHeight;
+  const compact = !!layout && layout.height <= 520;
   const point = (x: number, y: number): CSSProperties => layout
     ? { left: layout.left + layout.targetWidth * x, top: layout.top + layout.targetHeight * y }
     : {};
+  const zoneY = compact ? .46 : .5;
   return <div ref={root} className="mobile-hold-guide" data-mobile-hold-guide data-ready={!!layout}
     data-compact={compact} style={{ "--hold-guide-bottom": `${Math.max(0, bottomInset)}px` } as CSSProperties}
     onPointerDown={event => event.stopPropagation()} onPointerMove={event => event.stopPropagation()}
@@ -74,24 +77,36 @@ function GuideContent({ target, bottomInset, onClose }: Omit<Props, "open">) {
     {layout && <>
       <svg className="mobile-hold-guide-map" viewBox={`0 0 ${layout.width} ${layout.height}`} aria-hidden="true">
         <rect width={layout.width} height={layout.height} fill="rgb(7 11 21 / .76)" />
-        <rect x={layout.left + layout.targetWidth / 2} y={layout.top} width={layout.targetWidth / 2} height={layout.targetHeight} fill="rgb(112 230 220 / .14)" />
-        <rect x={layout.left} y={layout.top} width={layout.targetWidth / 2} height={layout.targetHeight} fill="rgb(249 199 124 / .12)" />
-        <line x1={layout.left + layout.targetWidth / 2} y1={layout.top} x2={layout.left + layout.targetWidth / 2} y2={layout.top + layout.targetHeight} stroke="rgb(255 255 255 / .34)" strokeWidth="1.5" strokeDasharray="6 7" />
+        {holdSlowEnabled ? <>
+          <rect x={layout.left + layout.targetWidth / 2} y={layout.top} width={layout.targetWidth / 2} height={layout.targetHeight} fill="rgb(112 230 220 / .14)" />
+          <rect x={layout.left} y={layout.top} width={layout.targetWidth / 2} height={layout.targetHeight} fill="rgb(249 199 124 / .12)" />
+          <line x1={layout.left + layout.targetWidth / 2} y1={layout.top} x2={layout.left + layout.targetWidth / 2} y2={layout.top + layout.targetHeight} stroke="rgb(255 255 255 / .34)" strokeWidth="1.5" strokeDasharray="6 7" />
+        </> : (
+          <rect x={layout.left} y={layout.top} width={layout.targetWidth} height={layout.targetHeight} fill="rgb(112 230 220 / .14)" />
+        )}
       </svg>
       <div className="mobile-hold-guide-heading">
-        <h2>{tr("长按左右区域调整速度")}</h2>
+        <h2>{holdSlowEnabled ? tr("长按左右区域调整速度") : tr("长按屏幕任意位置加速")}</h2>
         <p>{tr("按住约 0.3 秒，松开恢复原速度")}</p>
       </div>
-      <div className="mobile-hold-guide-zone is-slow" style={point(.25, .5)}>
-        <strong>0.5×</strong><span>{tr("左半屏 · 按住慢放")}</span>
-      </div>
-      <div className="mobile-hold-guide-zone is-fast" style={point(.75, .5)}>
-        <strong>2×</strong><span>{tr("右半屏 · 按住倍速")}</span>
-      </div>
+      {holdSlowEnabled ? <>
+        <div className="mobile-hold-guide-zone is-slow" style={point(.25, zoneY)}>
+          <strong>0.5×</strong><span>{tr("左半屏 · 按住慢放")}</span>
+        </div>
+        <div className="mobile-hold-guide-zone is-fast" style={point(.75, zoneY)}>
+          <strong>2×</strong><span>{tr("右半屏 · 按住倍速")}</span>
+        </div>
+      </> : (
+        <div className="mobile-hold-guide-zone is-fast" style={point(.5, zoneY)}>
+          <strong>2×</strong><span>{tr("全屏任意位置 · 按住倍速")}</span>
+        </div>
+      )}
     </>}
     <div className="mobile-hold-guide-footer">
-      <p>{tr("按住不松手 · 左右滑可在 0.5× ~ 6× 间无感切换")}</p>
-      <p>{tr("双击暂停播放")}</p>
+      <div className="mobile-hold-guide-tips">
+        <p>{holdSlowEnabled ? tr("按住不松手 · 左右滑可在 0.5× ~ 6× 间无感切换") : tr("按住不松手 · 左右滑可在 1.5× ~ 6× 间无感切换")}</p>
+        <p>{tr("双击暂停播放")}</p>
+      </div>
       <Button className="mobile-hold-guide-done" onClick={onClose} data-autofocus>{tr("知道了")}</Button>
     </div>
   </div>;

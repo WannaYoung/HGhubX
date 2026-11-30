@@ -13,7 +13,8 @@
 ## 事实来源
 
 - 键与迁移：[`src/shared/storage/storage.ts`](../../src/shared/storage/storage.ts) 的 `STORAGE_KEYS`（`app`、`swipeEp`、
-  `theme`、`autoLine`、`locale`、`haptic`、`homePages`、`tagsCache`）、`LEGACY_KEYS`、`StorageKey`、`readStorage()`。
+  `theme`、`autoLine`、`locale`、`haptic`、`homePages`、`tagsCache`、`systemFont`）、`LEGACY_KEYS`、`StorageKey`、`readStorage()`；
+  系统字体切换见 [`src/shared/ui/systemFont.ts`](../../src/shared/ui/systemFont.ts)（`SYSTEM_FONT_CLASS`、`initSystemFont()`、`setSystemFont()`、`useSystemFont()`）。
 - 界面多语言：[`src/shared/i18n/index.ts`](../../src/shared/i18n/index.ts) 的 `Locale`、`DEFAULT_LOCALE`（`zh-CN`）、
   `LOCALE_OPTIONS`、`tr()`、`N_()`、`initLocale()`、`setLocale()`、`useLocale()`；按需加载词典
   [`src/shared/i18n/locales/zh-TW.ts`](../../src/shared/i18n/locales/zh-TW.ts)、
@@ -50,18 +51,20 @@
 
 | 运行期键 | 旧键 | 内容 |
 | --- | --- | --- |
-| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、收藏、关注、观看记录、收藏已知集数基线（`favEpCounts`）、搜索历史、音量、`muteOnStartup`、`swipeEp`、`preferHevc`、`balanceVolume`、`fsIdleSecs`、`startupTab`、`ambientGlow` |
+| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、收藏、关注、观看记录、收藏已知集数基线（`favEpCounts`）、搜索历史、音量、`muteOnStartup`、`swipeEp`、`preferHevc`、`balanceVolume`、`fsIdleSecs`、`startupTab`、`ambientGlow`、`skipIntroSecs`、`skipOutroSecs`、`holdSlowEnabled`、`oledGuard` |
 | `hghubx_swipe_ep_v2` | `hghub_swipe_ep_v2` | 上下划切集的一次性迁移标记 |
 | `hghubx_theme` | `hghub_theme` | `light`/`dark`/`system` |
 | `hghubx_locale` | — | 界面语言偏好（`zh-CN`/`zh-TW`/`en`，默认 `zh-CN`） |
+| `hghubx_system_font` | — | 是否使用系统默认字体（`"1"` 为开启，默认关闭；启动脚本与标准版/TV 端同步切换 `html.use-system-font` 覆写 `--font-sans`） |
 | `hghubx_haptic_v1` | — | 移动端按键与手势震动反馈强度（`off`/`light`/`medium`/`strong`，默认 `medium`） |
 | `hghubx_home_pages_v1` | — | 首页默认流与置顶标签按源记录的已知总页数（供跨页随机采样使用；原值损坏时保留不覆盖） |
 | `hghubx_tags_cache_v1` | — | 全部标签页按 `${sourceId}:${lineEpoch}` 缓存的已过滤非空标签目录（点击刷新强制重探；原值损坏时保留不覆盖） |
+| `hghubx_source_library_v1` | — | 游客态按 `sourceId` 分桶隔离的本地喜欢、收藏、关注与观看历史（`version:1`；首次激活带旧游客数据时单次认领，不向其他源复制） |
 | `hghubx_auto_line` | `hg.autoLine` | 自动选线开关 |
 | `hghubx_usage_agreement` | — | 使用协议版本与签署时间 |
 | `hghubx_mobile_hold_guide_v1` | — | 移动端首次长按倍速教程已读标记 |
 | `hghubx_tv_display_v1` | `hghubx.tv.display.v1` | TV 端缩放、过扫描与减少动效设置 |
-| `hghubx_tv_playback_v1` | `hghubx-tv-playback-v1` | TV 端连播、倍速与编码偏好 |
+| `hghubx_tv_playback_v1` | `hghubx-tv-playback-v1` | TV 端连播、倍速、编码、跳过片头/片尾（`skipIntroSecs` / `skipOutroSecs`，`0–600` 秒）与 OLED 防烧屏（`oledGuard`）偏好 |
 | `hghubx_tv_pin_v1` | — | TV 端 4 位启动解锁 PIN 码开关与盐值摘要（不存明文密码） |
 | `CONTENT_PREFERENCES_KEY` | — | 屏蔽标签、暂停过滤、隐藏无标签内容 |
 | `ACCOUNT_KEY` | — | 按 `[origin, user.id]` 分桶的账号本地副本 |
@@ -88,7 +91,10 @@
    再根据 `prefers-color-scheme` 解析 `system`；解析结果不覆盖偏好本身。写主题失败只忽略，
    不阻塞界面。界面语言单独存 `STORAGE_KEYS.locale`（`zh-CN`/`zh-TW`/`en`），未保存或词典加载失败时
    回退默认 `zh-CN`（不跟随系统语言）；切换到 `zh-TW` 或 `en` 时先按需加载对应词典 chunk，成功后才写
-   `localStorage`、同步 `<html lang>` 并触发界面重绘。
+   `localStorage`、同步 `<html lang>` 并触发界面重绘。系统字体偏好单独存 `STORAGE_KEYS.systemFont`
+   （`"1"` 开启，默认关闭），由 `index.html` 首帧脚本与 `initSystemFont()` 同步切换 `html.use-system-font`
+   将 `--font-sans` 切为纯系统泛型族 `system-ui, -apple-system, BlinkMacSystemFont, sans-serif`（含 Emoji 回退）；
+   写入失败仍保留当前内存态与类名，并返回 `false` 提示重试。
 4. 内容偏好存在 `CONTENT_PREFERENCES_KEY`，结构是
    `{blockedTags, pinnedTags, paused, hideUntagged}`。`normalizeTag()` 只做 trim、压缩空白和小写化，
    不做模糊匹配；屏蔽标签最多 200 个、置顶标签最多 24 个、单个标签 64 字符。读取失败/JSON 损坏 → 全空偏好；写入失败 →
@@ -98,7 +104,7 @@
    播放和动作 key 都使用它。`favoritesKnown` 独立于 `favs`：只有远端返回了
    `favorite_video_ids` 数组才置 true；缺字段或读取失败保持 false，UI 显示“收藏状态未知”，
    不能显示“还没有收藏”。
-6. 游客数据由 `store.tsx` 的 `saveGuest` 写入 `STORAGE_KEYS.app`；登录用户的数据写
+6. 游客数据在无源/兼容模式下由 `store.tsx` 的 `saveGuest` 写入 `STORAGE_KEYS.app`，存在激活视频源时按 `sourceId` 分桶写入 `STORAGE_KEYS.sourceLibrary`（切换视频源时递增 `generation` 并更新 `accountScope` 为 `guest:${sourceId}:${generation}`，避免跨源数字 ID 串号；首次激活存在旧游客数据时仅由该源单次认领，写入失败保留旧值）；登录用户的数据写
    `ACCOUNT_KEY`。登录/退出时 `setUser()` 清空 pending、上传计时器和同步状态，但不清空本地
    收藏/历史对象；账号同步的合并、dirty history、`clearHistory()` 和 `removeHistory()` 的远端删除见
    `accountData.ts`。登录/注册成功另写 `CREDENTIAL_KEY`；显式退出、静默重登被上游拒绝

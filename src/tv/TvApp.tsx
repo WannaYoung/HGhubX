@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../shared/api/api";
+import { formatSourceImportError } from "../shared/api/errorFormat";
 import { exitApp } from "../shared/lib/appLifecycle";
 import { IHome, IGrid, ISearch, IStar, ISettings, Logo } from "../shared/ui/icons";
 import { useContentPreferences } from "../shared/model/contentPreferences";
@@ -19,6 +20,7 @@ import DetailPage from "./DetailPage";
 import PlayerPage from "./PlayerPage";
 import TvLanPushPanel from "./TvLanPushPanel";
 import { TvModal, TvStatus } from "./ui";
+import OledBurnInGuard from "../shared/ui/OledBurnInGuard";
 import { usePendingDeepLink } from "../shared/lib/deepLink";
 import {
   buildDemoOfflinePackageJson,
@@ -145,7 +147,7 @@ export default function TvApp(){
       </div>)}
     </main>
     {current?.kind==="detail"&&<div className="tv-detail-route" data-tv-scroll-id={page}><DetailPage key={contentKey(current.content)} content={current.content} sourceKey={tv.sourceKey} progress={entry?.progress} favorite={!!entry?.favorite} onFavorite={tv.toggleFavorite} onBack={back} onMetadata={metadata} onPlay={(content,part,seconds=0)=>{if(!allowPlayback)return;rememberFocus(page);setStack(s=>[...s,{kind:"player",content,part,seconds}]);}}/></div>}
-    {current?.kind==="player"&&<PlayerPage key={contentKey(current.content)} content={current.content} sourceKey={tv.sourceKey} part={current.part} resumeSeconds={current.seconds} favorite={!!entry?.favorite} rate={playback.rate} quality={playback.quality} autoNext={playback.autoplayNext} onPreferencesChange={setPlaybackPreferences} onFavorite={tv.toggleFavorite} onProgress={tv.progress} onMetadata={metadata} onBack={back}/>}
+    {current?.kind==="player"&&<PlayerPage key={contentKey(current.content)} content={current.content} sourceKey={tv.sourceKey} part={current.part} resumeSeconds={current.seconds} favorite={!!entry?.favorite} rate={playback.rate} quality={playback.quality} autoNext={playback.autoplayNext} skipIntroSecs={playback.skipIntroSecs} skipOutroSecs={playback.skipOutroSecs} onPreferencesChange={setPlaybackPreferences} onFavorite={tv.toggleFavorite} onProgress={tv.progress} onMetadata={metadata} onBack={back}/>}
     {(tv.error||prefs.storageError)&&<div className="tv-notice" role="alert">{tv.error||prefs.storageError}</div>}
     {tv.syncNotice&&<div className="tv-sync-toast" role="status">{tv.syncNotice}</div>}
     {deepLink&&<TvModal id="tv-deep-link" title="导入视频源" onClose={()=>{if(!deepBusy){setDeepErr("");clearDeepLink();}}}>
@@ -153,8 +155,9 @@ export default function TvApp(){
       {deepErr&&<p role="alert" style={{color:"#f87171",marginBottom:10}}>{deepErr}</p>}
       <div className="tv-options">
         <button data-tv-focus="dl-cancel" disabled={deepBusy} onClick={()=>{setDeepErr("");clearDeepLink();}}>取消</button>
-        <button data-tv-focus="dl-go" disabled={deepBusy} onClick={()=>{setDeepBusy(true);setDeepErr("");void api.sourceImport(deepLink,true).then(()=>{window.dispatchEvent(new Event("hg:line-changed"));window.dispatchEvent(new Event("hg:source-changed"));clearDeepLink();}).catch(e=>setDeepErr(String(e))).finally(()=>setDeepBusy(false));}}>{deepBusy?"导入中…":"导入"}</button>
+        <button data-tv-focus="dl-go" disabled={deepBusy} onClick={()=>{setDeepBusy(true);setDeepErr("");void api.sourceImport(deepLink,true).then(()=>{window.dispatchEvent(new Event("hg:line-changed"));window.dispatchEvent(new Event("hg:source-changed"));clearDeepLink();}).catch(e=>setDeepErr(formatSourceImportError(e).message)).finally(()=>setDeepBusy(false));}}>{deepBusy?"导入中…":"导入"}</button>
       </div>
     </TvModal>}
+    <OledBurnInGuard enabled={playback.oledGuard} edition="tv" dimAfterMs={120_000} hudFadeAfterMs={0} />
   </div>;
 }

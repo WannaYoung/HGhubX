@@ -12,7 +12,7 @@ import SettingsSection from "./SettingsSection";
 import { UsageAgreementText } from "../../shared/ui/UsageAgreement";
 import { USAGE_AGREEMENT_VERSION } from "../../shared/storage/usageAgreement";
 import { autoLineEnabled, setAutoLine } from "../../shared/network/autoLine";
-import { copyPlaybackLog, initPlaybackLog, setPlaybackLog, tracePlayback, usePlaybackLog } from "../../shared/diagnostics/playbackDiagnostics";
+import { copyPlaybackLog, formatLogSize, initPlaybackLog, setPlaybackLog, sharePlaybackLog, tracePlayback, usePlaybackLog } from "../../shared/diagnostics/playbackDiagnostics";
 import { formatNetDiag, shortVerdict } from "../../shared/diagnostics/netDiagReport";
 import { copyText } from "../../shared/lib/clipboard";
 import { HAPTIC_LEVELS, setHapticLevel, triggerHaptic, useHapticLevel, type HapticLevel } from "../../shared/lib/haptics";
@@ -20,10 +20,12 @@ import { Loader } from "../../shared/ui/ios/effects";
 import { isAmbientGlowSupported } from "../playback/AmbientGlow";
 import { isBalanceVolumeSupported } from "../playback/balanceVolume";
 import { PictureEnhanceSetting } from "../playback/PictureEnhanceSetting";
+import SkipIntroOutroSetting from "./SkipIntroOutroSetting";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
-import { IBack, IBoltF, IBroom, IChevR, ICompress, IDownload, IFileText, IFilm, IFilter, IGlobe, IHeart, IHome, IInfo, ILink, ILockF, IMoon, IRefresh, IScan, ISpark, ISun, IVol, IVolMute, Logo } from "../../shared/ui/icons";
+import { IBack, IBoltF, IBroom, IChevR, ICompress, IDownload, IFileText, IFilm, IFilter, IGlobe, IHeart, IHome, IInfo, ILink, ILockF, IMoon, IRefresh, IScan, IShare, ISpark, ISun, IVol, IVolMute, Logo } from "../../shared/ui/icons";
 import { useDownloadsOptional } from "../downloads/DownloadProvider";
 import { LOCALE_OPTIONS, N_, setLocale, tr, useLocale, type Locale } from "../../shared/i18n";
+import { setSystemFont, useSystemFont } from "../../shared/ui/systemFont";
 
 const SETTING_GROUPS = [N_("外观"), N_("播放"), N_("内容偏好"), N_("本地数据"), N_("网络"), N_("播放诊断"), N_("其他")] as const;
 type SettingGroup = typeof SETTING_GROUPS[number];
@@ -34,8 +36,9 @@ const CACHE_LIMIT_TIERS = [128, 256, 512, 1024, 0] as const;
 export default function Settings({ onBack, initialSection }: { onBack: () => void; wide: boolean; initialSection?: "内容偏好" }) {
   const locale = useLocale();
   const hapticLevel = useHapticLevel();
+  const systemFont = useSystemFont();
   const [localeBusy, setLocaleBusy] = useState(false);
-  const { theme, themePreference, setTheme, favs, history, muteOnStartup, setMuteOnStartup, preferHevc, setPreferHevc, balanceVolume, setBalanceVolume, fsIdleSecs, setFsIdleSecs, startupTab, setStartupTab, ambientGlow, setAmbientGlow, strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast, capabilities, activeSource, stack, push } = useStore();
+  const { theme, themePreference, setTheme, favs, history, muteOnStartup, setMuteOnStartup, preferHevc, setPreferHevc, balanceVolume, setBalanceVolume, fsIdleSecs, setFsIdleSecs, startupTab, setStartupTab, ambientGlow, setAmbientGlow, skipIntroSecs, skipOutroSecs, holdSlowEnabled, setHoldSlowEnabled, oledGuard, setOledGuard, strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity, toast, capabilities, activeSource, stack, push } = useStore();
   const downloads = useDownloadsOptional();
   const { preferences: contentPrefs } = useContentPreferences();
   const [scrolled, setScrolled] = useState(false);
@@ -69,6 +72,7 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
   const [updating, setUpdating] = useState("");
   const playbackLog = usePlaybackLog();
   const [copyingLog, setCopyingLog] = useState(false);
+  const [sharingLog, setSharingLog] = useState(false);
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagReport, setDiagReport] = useState<string | null>(null);
   const [copyingReport, setCopyingReport] = useState(false);
@@ -197,7 +201,7 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
       )}
       <div data-settings-scroll className="ios-page-body flex-1 min-h-0 scroll-y pt-3" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
         <div ref={contentRef} className="ios-settings-column ios-settings-content">
-          {section(N_("外观"), <ISpark size={16} />, `${themeSummary} · ${localeSummary}`, <>
+          {section(N_("外观"), <ISpark size={16} />, `${themeSummary} · ${localeSummary}${systemFont ? ` · ${tr("系统字体")}` : ""}`, <>
             <div className="ios-appearance-row items-center">
               <span className="ios-setting-icon">{themePreference === "system" ? <IRefresh size={16} /> : theme === "dark" ? <IMoon size={16} /> : <ISun size={16} />}</span>
               <div className="flex-1">
@@ -234,6 +238,16 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
                 ))}
               </SegmentedControl>
             </div>
+            <div className="ios-settings-row">
+              <span className="ios-setting-icon"><IFileText size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{tr("使用系统字体")}</div>
+                <div className="text-[12px] text-mut">{tr("开启后优先跟随系统默认界面字体，停用应用内置字体回退链")}</div>
+              </div>
+              <Toggle desktop on={systemFont} onChange={(on) => {
+                if (!setSystemFont(on)) toast(tr("字体已生效，保存失败，请重试"), "info");
+              }} label={tr("使用系统字体")} />
+            </div>
             {isMobile && <div className="ios-settings-row flex-wrap">
               <span className="ios-setting-icon"><IBoltF size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -254,7 +268,7 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
             </div>}
           </>)}
 
-          {section(N_("播放"), <IFilm size={16} />, `${startupSummary}${preferHevc ? ` · ${tr("优先高清")}` : ""}`, <>
+          {section(N_("播放"), <IFilm size={16} />, `${startupSummary}${preferHevc ? ` · ${tr("优先高清")}` : ""}${skipIntroSecs > 0 ? ` · ${tr("片头 {0}秒", skipIntroSecs)}` : ""}${skipOutroSecs > 0 ? ` · ${tr("片尾 {0}秒", skipOutroSecs)}` : ""}`, <>
             <div className="ios-settings-row flex-wrap">
               <span className="ios-setting-icon"><IHome size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -284,6 +298,7 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
               <Toggle desktop on={preferHevc} onChange={setPreferHevc} label={tr("优先高清")} />
             </div>
             <PictureEnhanceSetting />
+            <SkipIntroOutroSetting />
             {isAmbientGlowSupported() && <div className="ios-settings-row">
               <span className="ios-setting-icon"><ISun size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -300,6 +315,22 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
               </div>
               <Toggle desktop on={balanceVolume} onChange={setBalanceVolume} label={tr("平衡音量")} />
             </div>}
+            {isMobile && <div className="ios-settings-row">
+              <span className="ios-setting-icon"><IBoltF size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{tr("长按左半屏减速")}</div>
+                <div className="text-[12px] text-mut">{tr("关闭时全屏长按均为加速（1.5×–6×）；开启后左半屏长按 0.5× 慢放")}</div>
+              </div>
+              <Toggle desktop on={holdSlowEnabled} onChange={setHoldSlowEnabled} label={tr("长按左半屏减速")} />
+            </div>}
+            <div className="ios-settings-row">
+              <span className="ios-setting-icon"><IMoon size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{tr("OLED 防烧屏")}</div>
+                <div className="text-[12px] text-mut">{tr("播放时自动淡化静态控件并微移像素，暂停或静止 3 分钟后暗屏护眼（正常播放绝不黑屏）")}</div>
+              </div>
+              <Toggle desktop on={oledGuard} onChange={setOledGuard} label={tr("OLED 防烧屏")} />
+            </div>
             {isMobile && <div className="ios-settings-row flex-wrap">
               <span className="ios-setting-icon"><ICompress size={16} /></span>
               <div className="flex-1 min-w-0">
@@ -503,13 +534,36 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
             <Button disabled={!playbackLog.ready || playbackLog.pending || copyingLog} onClick={async () => {
               setCopyingLog(true);
               try { await copyPlaybackLog(); toast(tr("播放诊断日志已复制"), "ok"); }
-              catch (e) { toast((e as Error).message || tr("复制日志失败"), "info"); }
+              catch (e) { toast((e as Error).message ? tr((e as Error).message) : tr("复制日志失败"), "info"); }
               finally { setCopyingLog(false); }
             }} className="ios-settings-row text-left pressable disabled:opacity-60">
               <span className="ios-setting-icon"><ILink size={16} /></span>
               <div className="flex-1 min-w-0">
                 <div className="text-[14px] text-on">{copyingLog ? tr("正在复制…") : tr("复制播放诊断日志")}</div>
                 <div className="text-[12px] text-mut">{tr("含版本、平台、当前线路和播放失败原因")}</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </Button>
+            <Button disabled={!playbackLog.ready || playbackLog.pending || sharingLog} onClick={async () => {
+              setSharingLog(true);
+              try {
+                const res = await sharePlaybackLog({ title: tr("HGhubX 全量诊断日志"), isMobile, platform });
+                if (res.method === "cancelled") return;
+                const size = formatLogSize(res.bytes);
+                if (res.method === "share") toast(tr("已调起分享（{0}）", size), "ok");
+                else if (res.method === "reveal") toast(tr("全量日志已保存并打开位置（{0}）", size), "ok");
+                else if (res.path && !isMobile) toast(tr("全量日志已保存（{0}）：{1}", size, res.path), "ok");
+                else toast(tr("全量日志已导出（{0}）", size), "ok");
+              } catch (e) {
+                toast((e as Error).message ? tr((e as Error).message) : tr("分享日志失败"), "info");
+              } finally {
+                setSharingLog(false);
+              }
+            }} className="ios-settings-row text-left pressable disabled:opacity-60">
+              <span className="ios-setting-icon"><IShare size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{sharingLog ? tr("正在导出…") : tr("分享全量诊断日志")}</div>
+                <div className="text-[12px] text-mut">{(isMobile || platform === "harmony") ? tr("导出完整日志（含轮转与错误记录），直接调起系统分享") : tr("导出完整日志到下载目录并打开位置，不受剪贴板长度限制")}</div>
               </div>
               <IChevR size={15} className="text-mut" />
             </Button>

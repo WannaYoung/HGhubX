@@ -12,13 +12,15 @@ import { Avatar, Empty, Modal } from "../../shared/ui/ui";
 import { MediaCard } from "../../shared/ui/cards";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
 import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
-import { ICheck, IChevR, IClock, IHeart, ILogout, IRefresh, IScan, ISettings, IStar, IUser, IFilter } from "../../shared/ui/icons";
+import { ICheck, IChevR, IClock, IHeart, ILogout, IRefresh, IScan, ISettingsF, IStar, IUser, IFilter } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { triggerHaptic } from "../../shared/lib/haptics";
 import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
 import { registerOverlayBack } from "../../shared/lib/back";
 import TvQrSyncModal from "../settings/TvQrSyncModal";
 import { DownloadsPanel } from "../downloads/DownloadsPanel";
+
+const FAVORITE_REFRESH_TOAST_TAG = "favorite-refresh";
 
 /* Account changes discard cached details synchronously, before another account can paint. */
 export default function Profile({ wide, active = true }: { wide: boolean; active?: boolean }) {
@@ -146,7 +148,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         }
         setPostCache((previous) => ({ ...previous, ...loaded }));
         setFailedIds(failedList);
-        toast(tr("收藏已刷新"), "ok");
+        toast(tr("收藏已刷新"), "ok", FAVORITE_REFRESH_TOAST_TAG);
       } else {
         const targets = [...favsRef.current];
         let updatedShows = 0;
@@ -177,11 +179,11 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         setFailedIds(failedList);
         if (updatedShows > 0) {
           triggerHaptic("tap");
-          toast(tr("发现 {0} 部收藏更新，新增 {1} 集", updatedShows, addedEpisodes), "ok");
+          toast(tr("发现 {0} 部收藏更新，新增 {1} 集", updatedShows, addedEpisodes), "ok", FAVORITE_REFRESH_TOAST_TAG);
         } else if (targets.length > 0) {
-          toast(tr("收藏已刷新，暂无新集更新"), "info");
+          toast(tr("收藏已刷新，暂无新集更新"), "info", FAVORITE_REFRESH_TOAST_TAG);
         } else {
-          toast(tr("收藏已刷新"), "ok");
+          toast(tr("收藏已刷新"), "ok", FAVORITE_REFRESH_TOAST_TAG);
         }
       }
     } finally {
@@ -514,7 +516,9 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
   }, [favs, videoCache, history, favEpCounts, seedFavoriteEpisodes]);
 
   useEffect(() => {
-    if (!active) { refreshedFavorites.current.clear(); return; }
+    // Keep validated favorite ids across tab switches; returning to Profile must
+    // not revalidate every favorite. Pull-to-refresh clears this set explicitly.
+    if (!active) return;
     let alive = true;
     const targetIds = filterNeedsAllDetails ? favs : visibleIds;
     const missing = showingPosts
@@ -675,7 +679,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             </Button>
             <Button onClick={() => push({ kind: "settings" })} aria-label={tr("设置")}
               className="ios-icon-button">
-              <ISettings size={17} strokeWidth={1.7} />
+              <ISettingsF size={19} />
             </Button>
           </div>
         )}
@@ -737,7 +741,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           </Surface>
         )}
 
-        {user && accountSync.error && <div role="alert" className="mt-3 shrink-0 rounded-(--r-sm) bg-s3 px-3.5 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2">
+        {user && capabilities.account && accountSync.error && <div role="alert" className="mt-3 shrink-0 rounded-(--r-sm) bg-s3 px-3.5 py-3 text-[13px] flex flex-wrap items-center justify-between gap-2">
           <p className={`${accountSync.authError ? "text-on" : "text-danger"} break-words flex-1 min-w-[200px]`}>{accountSync.error}</p>
           <div className="flex items-center gap-2 shrink-0">
             {accountSync.authError && (
@@ -868,8 +872,8 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
             </div>
           </div>
         )}
-        {tab === "fav" && filteringHydrating && (
-          <span role="status" className="mt-1 shrink-0 block text-[12px] text-mut">{tr("正在加载全部收藏详情…")}</span>
+        {filteringHydrating && (
+          <span role="status" className="mt-1 shrink-0 block text-[12px] text-mut">{tr("正在加载收藏内容…")}</span>
         )}
 
         {tab !== "downloads" && selectionMode && <div role="region" aria-label={tr("批量管理")} className="sticky top-0 z-20 -mx-1 mt-2 shrink-0 flex items-center gap-2 bg-bg/95 px-1 py-2 text-[13px] backdrop-blur">
