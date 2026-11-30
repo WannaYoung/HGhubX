@@ -269,14 +269,16 @@ pub fn download_delete_episode(source_id: String, video_id: i64, ep: u32) -> Res
 pub fn download_delete_series(source_id: String, video_id: i64) -> Result<(), String> {
     let _ = queue::purge_series(&source_id, video_id);
     let (removed_series, removed_eps) = super::INDEX.remove_series(&source_id, video_id)?;
-    let mut folder: Option<String> = removed_series.map(|s| s.folder).filter(|f| !f.is_empty());
+    let root = super::INDEX.root().ok();
+    // 同一部剧的集可能分布在多个目录（旧版本曾把后续集写进 `剧名 (id)`），逐个目录清理。
+    let mut folders: Vec<String> = Vec::new();
+    if let Some(series) = removed_series {
+        folders.push(series.folder);
+    }
     for rec in removed_eps {
-        if folder.is_none() && !rec.folder.is_empty() {
-            folder = Some(rec.folder.clone());
-        }
-        if let Ok(root) = super::INDEX.root() {
+        if let Some(root) = root.as_ref() {
             let rel = std::path::Path::new(&rec.folder).join(&rec.file_name);
-            if let Ok(path) = super::layout::resolve_under_root(&root, &rel) {
+            if let Ok(path) = super::layout::resolve_under_root(root, &rel) {
                 if rec.file_name.ends_with("/index.m3u8") {
                     if let Some(pack_dir) = path.parent() {
                         let _ = std::fs::remove_dir_all(pack_dir);
@@ -286,9 +288,17 @@ pub fn download_delete_series(source_id: String, video_id: i64) -> Result<(), St
                 }
             }
         }
+        folders.push(rec.folder);
     }
-    if let Some(folder) = folder {
-        if let Ok(root) = super::INDEX.root() {
+    folders.retain(|f| !f.is_empty());
+    folders.sort();
+    folders.dedup();
+    if let Some(root) = root {
+        for folder in folders {
+            // 目录仍被其它剧占用时保留；`resolve_under_root` 拒绝指向下载根的路径。
+            if super::INDEX.folder_claimed_by_other(&folder, &source_id, video_id) {
+                continue;
+            }
             if let Ok(dir) = super::layout::resolve_under_root(&root, std::path::Path::new(&folder)) {
                 let _ = std::fs::remove_dir_all(dir);
             }

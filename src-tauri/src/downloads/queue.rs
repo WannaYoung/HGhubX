@@ -105,14 +105,57 @@ fn update_job(app: &AppHandle, job: DownloadJob) {
     emit_job(app, &job);
 }
 
-fn allocate_folder(title: &str, video_id: i64, root: &std::path::Path) -> String {
+/// 目录里只有封面/NFO 时视为空壳，可被同一部剧复用（例如首集失败后的残留）。
+fn dir_is_reusable(dir: &std::path::Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().all(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        name == "poster.jpg" || name.ends_with(".nfo")
+    })
+}
+
+/// 选择剧目录：已登记的同一部剧永远复用原目录；新剧优先用剧名，
+/// 被其它剧占用或是用户已有的非空目录时才追加 `(id)`。
+fn pick_folder(
+    title: &str,
+    video_id: i64,
+    root: &std::path::Path,
+    own: Option<String>,
+    claimed_by_other: impl Fn(&str) -> bool,
+) -> String {
+    if let Some(folder) = own {
+        return folder;
+    }
     let base = series_folder_name(title, video_id);
     let candidate = root.join(&base);
-    if !candidate.exists() {
+    if !candidate.exists() || (!claimed_by_other(&base) && dir_is_reusable(&candidate)) {
         return base;
     }
-    // Existing folder for another id → disambiguate.
     series_folder_name_with_id(title, video_id)
+}
+
+fn allocate_folder(source_id: &str, title: &str, video_id: i64, root: &std::path::Path) -> String {
+    let own = super::INDEX
+        .series_folder(source_id, video_id)
+        .filter(|f| super::layout::resolve_under_root(root, std::path::Path::new(f)).is_ok());
+    pick_folder(title, video_id, root, own, |folder| {
+        super::INDEX.folder_claimed_by_other(folder, source_id, video_id)
+    })
+}
+
+/// 任务只能在创建它的视频源下执行：`source_call` 走当前激活源，
+/// 切源后继续执行会把旧源的 video_id 发给新源，下载并登记成别的视频。
+fn ensure_source_active(job_source: &str, active_source: &str) -> Result<(), String> {
+    if job_source == active_source {
+        Ok(())
+    } else {
+        Err("视频源已切换，请切回原视频源后重试".into())
+    }
 }
 
 pub fn list_jobs() -> Vec<DownloadJob> {
@@ -355,29 +398,64 @@ pub fn purge_series(source_id: &str, video_id: i64) -> Result<(), String> {
 }
 
 fn spawn_worker(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let next = {
-                let mut guard = match QUEUE.lock() {
-                    Ok(g) => g,
-                    Err(_) => break,
-                };
-                if let Some(item) = guard.pending.pop_front() {
-                    guard.active = Some(item.clone());
-                    Some(item)
-                } else {
-                    guard.active = None;
-                    guard.running = false;
-                    None
-                }
-            };
-            let Some(item) = next else { break };
-            run_one(app.clone(), item).await;
-            if let Ok(mut guard) = QUEUE.lock() {
+    let run_app = app.clone();
+    tauri::async_runtime::spawn(drain_queue(
+        move |item| {
+            let app = run_app.clone();
+            async move { run_one(app, item).await }
+        },
+        move |item| abort_job(&app, item),
+    ));
+}
+
+/// 依次执行队列中的任务直到取空。每个任务在独立 task 中运行：
+/// 任务 panic 时只记该任务失败，`running`/`active` 仍会复位，后续任务照常执行，
+/// 不会让队列永久停在 `running = true`。
+async fn drain_queue<R, Fut, P>(run: R, on_abort: P)
+where
+    R: Fn(QueuedItem) -> Fut,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+    P: Fn(&QueuedItem),
+{
+    loop {
+        let next = {
+            // 锁中毒时仍取出内部数据：队列状态只含简单容器，继续使用比整体停摆安全。
+            let mut guard = QUEUE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(item) = guard.pending.pop_front() {
+                guard.active = Some(item.clone());
+                Some(item)
+            } else {
                 guard.active = None;
+                guard.running = false;
+                None
             }
+        };
+        let Some(item) = next else { break };
+        if tauri::async_runtime::spawn(run(item.clone())).await.is_err() {
+            on_abort(&item);
         }
-    });
+        QUEUE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active = None;
+    }
+}
+
+/// 任务异常中止（panic）时落为失败状态；已取消的保持取消。
+fn abort_job(app: &AppHandle, item: &QueuedItem) {
+    let mut job = QUEUE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .jobs
+        .get(&item.job.id)
+        .cloned()
+        .unwrap_or_else(|| item.job.clone());
+    if job.status == JobStatus::Canceled {
+        return;
+    }
+    job.status = JobStatus::Error;
+    job.error = Some("下载任务异常中止，请重试".into());
+    update_job(app, job);
 }
 
 async fn run_one(app: AppHandle, item: QueuedItem) {
@@ -392,11 +470,25 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     job.status = JobStatus::Fetching;
     update_job(&app, job.clone());
 
+    if let Err(e) = ensure_source_active(&job.source_id, &crate::source::active_source_id()) {
+        job.status = JobStatus::Error;
+        job.error = Some(e);
+        update_job(&app, job);
+        return;
+    }
+
     let api = app.state::<Api>();
     let play = match api
         .source_call("playback", json!({ "id": job.video_id, "ep": job.ep }))
         .await
     {
+        // 请求期间也可能切源：返回后再核对一次，避免把别的源的结果当成本任务的。
+        Ok(_) if ensure_source_active(&job.source_id, &crate::source::active_source_id()).is_err() => {
+            job.status = JobStatus::Error;
+            job.error = Some("视频源已切换，请切回原视频源后重试".into());
+            update_job(&app, job);
+            return;
+        }
         Ok(mut info) => {
             normalize_play_info(&mut info);
             info
@@ -429,7 +521,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     };
     let _ = std::fs::create_dir_all(&root);
 
-    let folder_name = allocate_folder(&job.title, job.video_id, &root);
+    let folder_name = allocate_folder(&job.source_id, &job.title, job.video_id, &root);
     let series_dir = match ensure_series_folder(&root, &folder_name) {
         Ok(p) => p,
         Err(e) => {

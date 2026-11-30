@@ -184,6 +184,37 @@ impl DownloadIndex {
         self.data.lock().ok()?.episodes.get(&key).cloned()
     }
 
+    /// 该剧已登记的目录：优先取剧记录，其次取任一已完成集的目录。
+    pub fn series_folder(&self, source_id: &str, video_id: i64) -> Option<String> {
+        let data = self.data.lock().ok()?;
+        data.series
+            .get(&series_key(source_id, video_id))
+            .map(|s| s.folder.clone())
+            .filter(|f| !f.is_empty())
+            .or_else(|| {
+                data.episodes
+                    .values()
+                    .filter(|e| e.source_id == source_id && e.video_id == video_id)
+                    .map(|e| e.folder.clone())
+                    .find(|f| !f.is_empty())
+            })
+    }
+
+    /// `folder` 是否已被另一部剧（不同 source/video）的记录占用。
+    pub fn folder_claimed_by_other(&self, folder: &str, source_id: &str, video_id: i64) -> bool {
+        let Ok(data) = self.data.lock() else {
+            return true;
+        };
+        let other = |s: &str, v: i64| s != source_id || v != video_id;
+        data.series
+            .values()
+            .any(|s| s.folder == folder && other(&s.source_id, s.video_id))
+            || data
+                .episodes
+                .values()
+                .any(|e| e.folder == folder && other(&e.source_id, e.video_id))
+    }
+
     pub fn get_by_vod_key(&self, vod_key: &str) -> Option<EpisodeRecord> {
         let data = self.data.lock().ok()?;
         data.episodes.values().find(|e| e.vod_key == vod_key).cloned()

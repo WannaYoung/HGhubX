@@ -2,7 +2,23 @@
 
 use std::path::{Component, Path, PathBuf};
 
+/// Windows 保留设备名（不分大小写，扩展名前的部分命中即视为保留）。
+fn is_windows_reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9'))
+        })
+}
+
+fn trim_dots_and_space(s: &str) -> &str {
+    s.trim_matches(|c: char| c == '.' || c.is_whitespace())
+}
+
 /// Strip characters illegal on common filesystems; collapse whitespace.
+/// 首尾的 `.` 与空白一并去掉：`.`/`..` 不能成为目录名（否则会指向下载根或其父目录），
+/// Windows 也不允许以点或空格结尾；Windows 保留设备名追加 `_`。
 pub fn sanitize_title(raw: &str, video_id: i64) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut last_space = false;
@@ -22,21 +38,16 @@ pub fn sanitize_title(raw: &str, video_id: i64) -> String {
         last_space = false;
         out.push(ch);
     }
-    let trimmed = out.trim();
-    if trimmed.is_empty() {
-        format!("video_{video_id}")
-    } else {
-        // Keep folder names reasonably short for Windows path limits.
-        let mut s = trimmed.chars().take(80).collect::<String>();
-        if s.chars().count() == 80 {
-            s = s.trim().to_string();
-        }
-        if s.is_empty() {
-            format!("video_{video_id}")
-        } else {
-            s
-        }
+    // Keep folder names reasonably short for Windows path limits.
+    let truncated: String = trim_dots_and_space(&out).chars().take(80).collect();
+    let name = trim_dots_and_space(&truncated);
+    if name.is_empty() {
+        return format!("video_{video_id}");
     }
+    if is_windows_reserved(name) {
+        return format!("{name}_");
+    }
+    name.to_string()
 }
 
 /// Short-drama naming: always season 01; episode width at least 2.
@@ -64,6 +75,11 @@ pub fn series_folder_name_with_id(title: &str, video_id: i64) -> String {
 pub fn resolve_under_root(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     if relative.is_absolute() {
         return Err("下载路径必须是相对路径".into());
+    }
+    // 至少要有一个实际目录名：空路径与 `.` 会解析成下载根本身，
+    // 对它做删除/写入都会波及其它剧集。
+    if !relative.components().any(|c| matches!(c, Component::Normal(_))) {
+        return Err("下载路径不能指向下载根目录".into());
     }
     for component in relative.components() {
         match component {
