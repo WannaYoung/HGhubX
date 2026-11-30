@@ -215,9 +215,10 @@ pub fn run() {
             }
             if let Ok(cache_dir) = app.path().app_cache_dir() {
                 updater::cleanup_tv_updates(&cache_dir);
-                // 上次异常退出遗留的下载暂存分片；此时队列还没启动，整个目录都是垃圾。
+                // 上次异常退出遗留的下载暂存分片；恢复队列前先清掉，任务只能从头下。
                 downloads::cleanup_work_dirs(&cache_dir);
             }
+            downloads::restore_queue(app.handle().clone());
             // Linux 的 <video> 由 GStreamer 播放，它只认常规 HTTP scheme；
             // 这里起一个 loopback 代理，前端与 m3u8 改写都指向它（见 linux_http.rs）
             #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

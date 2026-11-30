@@ -3,12 +3,14 @@ import { Button } from "../../shared/ui/ios/controls";
 import { ICheck, IClose, IDownload } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/ui";
 import { tr } from "../../shared/i18n";
-import { useDownloadsOptional } from "./DownloadProvider";
+import { useDownloadStatusVersion, useDownloadsOptional } from "./DownloadProvider";
 
 export type EpisodeDlState = "done" | "active" | "idle";
 
 export function useEpisodeDownloadStates(videoId: number, episodes: number[]) {
   const downloads = useDownloadsOptional();
+  // 只跟状态指纹，不跟字节进度。
+  const statusVersion = useDownloadStatusVersion();
   return useMemo(() => {
     const map = new Map<number, EpisodeDlState>();
     if (!downloads) return map;
@@ -19,7 +21,7 @@ export function useEpisodeDownloadStates(videoId: number, episodes: number[]) {
       else map.set(ep, "idle");
     }
     return map;
-  }, [downloads, episodes, videoId, downloads?.episodes, downloads?.jobs]);
+  }, [downloads, episodes, videoId, downloads?.episodes, statusVersion]);
 }
 
 export type EpisodeDownloadMeta = {

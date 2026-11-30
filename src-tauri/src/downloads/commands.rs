@@ -3,8 +3,25 @@
 use super::index::{EpisodeRecord, SeriesRecord};
 use super::queue::{self, DownloadJob};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
+
+struct WritableCache {
+    path: PathBuf,
+    writable: bool,
+    checked_at: Instant,
+}
+
+static WRITABLE_CACHE: Mutex<Option<WritableCache>> = Mutex::new(None);
+const WRITABLE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+fn invalidate_writable_cache() {
+    if let Ok(mut guard) = WRITABLE_CACHE.lock() {
+        *guard = None;
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,7 +71,7 @@ fn can_native_pick() -> bool {
     ))
 }
 
-fn is_dir_writable(dir: &std::path::Path) -> bool {
+fn probe_dir_writable(dir: &Path) -> bool {
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
@@ -64,6 +81,25 @@ fn is_dir_writable(dir: &std::path::Path) -> bool {
     }
     let _ = std::fs::remove_file(&probe);
     true
+}
+
+fn is_dir_writable(dir: &Path) -> bool {
+    if let Ok(guard) = WRITABLE_CACHE.lock() {
+        if let Some(cache) = guard.as_ref() {
+            if cache.path == dir && cache.checked_at.elapsed() < WRITABLE_CACHE_TTL {
+                return cache.writable;
+            }
+        }
+    }
+    let writable = probe_dir_writable(dir);
+    if let Ok(mut guard) = WRITABLE_CACHE.lock() {
+        *guard = Some(WritableCache {
+            path: dir.to_path_buf(),
+            writable,
+            checked_at: Instant::now(),
+        });
+    }
+    writable
 }
 
 fn root_info() -> Result<DownloadRootInfo, String> {
@@ -164,6 +200,7 @@ fn set_root_blocking(path: Option<String>) -> Result<DownloadRootInfo, String> {
         }
     }
     let _ = super::INDEX.set_root(next)?;
+    invalidate_writable_cache();
     root_info()
 }
 
@@ -182,6 +219,7 @@ pub fn download_pick_root() -> Result<DownloadRootInfo, String> {
             .ok_or_else(|| "未选择目录".to_string())?;
         std::fs::create_dir_all(&picked).map_err(|e| format!("无法使用该目录：{e}"))?;
         let _ = super::INDEX.set_root(Some(picked))?;
+        invalidate_writable_cache();
         return root_info();
     }
     #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]

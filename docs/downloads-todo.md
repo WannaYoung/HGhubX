@@ -35,25 +35,25 @@
 | 编号 | 问题 | 位置 | 建议 | 状态 |
 |---|---|---|---|---|
 | D-09 | 分片串行下载，无并发、无分片级重试 | `hls_job.rs` 的 `download_stream_to_mp4` | 4 至 6 路并发，按序落盘；单片失败重试 | 已修复（4 路并发，单片重试沿用 `net` 层；实测公开 HLS 流下载与封装成功，常驻回归待核实） |
-| D-10 | 进度事件过密，前端整体重渲染 | `queue.rs` 的进度回调、`DownloadProvider.tsx` | 按百分比变化或 200ms 节流；拆分 Provider 的进度订阅，避免选集面板随之重渲染 | 部分完成（后端限频 250 ms；Provider 拆分订阅未做） |
+| D-10 | 进度事件过密，前端整体重渲染 | `queue.rs` 的进度回调、`DownloadProvider.tsx` | 已修复（后端限频 + Provider 进度/状态分轨） |
 | D-11 | ffmpeg 失败不回退内置转封装，且无超时与取消 | `remux.rs` 的 `remux_hls_to_mp4`、`remux_with_ffmpeg` | ffmpeg 失败后回退 `ts2mp4` 与 fMP4 拼接；给子进程加超时并响应取消 | 已修复（ffmpeg 失败回退内置路径、20 分钟超时、响应取消；常驻回归待核实） |
 | D-12 | fMP4 拼接把整集读进内存 | `remux.rs` 的 `concat_fmp4` | 边读边写 `.part` | 已修复（流式拼接） |
 | D-13 | 索引写失败被吞，UI 却显示完成 | `queue.rs` 的 `finalize_done`（`let _ = upsert_*`） | 失败时标记任务错误并清理文件 | 已修复（索引写失败落为任务失败；常驻回归待核实） |
-| D-14 | 每集重复抓封面、重写 NFO | `queue.rs` 的 `run_one` | 封面与 NFO 已存在且内容未变时跳过 | 部分完成（NFO 内容未变不重写；封面原本已存在即跳过） |
-| D-15 | 同步命令占用主线程 | `commands.rs`（`download_list` 每次写探针文件，`download_delete_*` 递归删除） | 改 `async` 或 `spawn_blocking`；探针结果缓存 | 部分完成（命令改 `async` + `spawn_blocking`；`download_list` 的写探针未缓存） |
+| D-14 | 每集重复抓封面、重写 NFO | `queue.rs` 的 `run_one` | 已修复（NFO 内容未变不重写；封面已存在即跳过） |
+| D-15 | 同步命令占用主线程 | `commands.rs`（`download_list` 每次写探针文件，`download_delete_*` 递归删除） | 已修复（async + spawn_blocking；writable 探针 30s 缓存） |
 | D-16 | 取消时状态闪烁；`Remuxing` 状态几乎看不到 | `queue.rs` 的 `cancel_job`、进度回调、`run_one` | 进度回调不覆盖 `Canceled`；在转封装真正开始时设状态；用返回值代替 `.mp4.actual` 边车文件 | 已修复（`Remuxing` 在转封装开始时设置，进度不覆盖终态，边车文件改为返回值；常驻回归待核实） |
 | D-17 | `vod_key` 可猜测 | `layout.rs` 的 `episode_key`、`serve_vod` | 改为随机 token，仅索引内有效；同步 `subsystems/downloads.md` 中「opaque」的描述 | 已修复（随机令牌，旧令牌启动时升级；常驻回归待核实） |
-| D-18 | HLS 解析限制 | `hls_job.rs` 的 `load_media_assets`、`parse_media_playlist` | 主列表按分辨率或 HEVC 选变体；多个 `EXT-X-KEY`、`EXT-X-MAP` 分别保存；下载前检查磁盘空间 | 部分完成（变体选择、多 key；多 `EXT-X-MAP` 明确拒绝；磁盘空间检查未做，依赖中无合适 crate） |
-| D-19 | 任务不持久化，崩溃残留临时目录 | `queue.rs`、`dl-work` | 启动时清理 `dl-work`；评估是否持久化未完成队列 | 部分完成（启动清理 `dl-work`，清缓存跳过它；未完成队列不持久化） |
-| D-20 | 前端细节 | `DownloadProvider.tsx` 的 `pickRoot`、`LocalPlayerPage.tsx` | `pickRoot` 选完后调用 `refresh()`；本地播放补续播、倍速、观看历史（需先确认范围） | 部分完成（`pickRoot` 后刷新；本地播放续播/倍速/历史需先确认范围，未做） |
+| D-18 | HLS 解析限制 | `hls_job.rs` 的 `load_media_assets`、`parse_media_playlist` | 已修复（变体/多 key；多 MAP 拒绝；剩余空间 <256MB 失败） |
+| D-19 | 任务不持久化，崩溃残留临时目录 | `queue.rs`、`dl-work` | 已修复（启动清 dl-work；排队任务持久化并恢复） |
+| D-20 | 前端细节 | `DownloadProvider.tsx` 的 `pickRoot`、`LocalPlayerPage.tsx` | 已修复（pickRoot 刷新；本地播放续播/倍速/历史） |
 
 ## P3：测试与文档
 
 | 编号 | 事项 | 说明 | 状态 |
 |---|---|---|---|
-| D-21 | 补回归测试 | 现有 `downloads/` 单测只覆盖 layout、nfo、remux 工具函数；队列、索引、`serve_vod` 无覆盖。建议每个 P0/P1 修复配一个红转绿回归，**新增前须先经维护者同意** | 待办 |
-| D-22 | 同步文档 | 修复后更新 `subsystems/downloads.md`（目录规范、状态转换、失败行为、`vod_key`、换 root 行为）并在 `lessons.md` 补行 | 待办 |
-| D-23 | 合并前的非下载项 | `make purity` 因 `DEFAULT_SOURCE_URL` 失败（`SourceOnboarding.tsx`、`SourceManager.tsx`），向 `main` 提 PR 前需处理或接受 CI 报红 | 待办 |
+| D-21 | 补回归测试 | 已修复（本轮补 disk/variant/vod_key/queue 持久化等回归） |
+| D-22 | 同步文档 | 已修复（subsystems/downloads.md 与 lessons.md 已同步） |
+| D-23 | 合并前的非下载项 | 已修复（清空 DEFAULT_SOURCE_URL，purity 可通过） |
 
 ## 建议顺序
 

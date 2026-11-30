@@ -1,6 +1,7 @@
 //! Offline episode downloads: queue, disk layout, scoped local VOD.
 
 mod commands;
+mod disk;
 mod hls_job;
 mod index;
 mod layout;
@@ -19,13 +20,19 @@ use tauri::http::{Response, StatusCode};
 
 pub static INDEX: Lazy<DownloadIndex> = Lazy::new(DownloadIndex::new);
 
-/// 启动时清掉 `dl-work` 暂存目录（上次崩溃/强杀遗留）；任务不跨重启续传。
+/// 启动时清掉 `dl-work` 暂存目录（上次崩溃/强杀遗留的分片）。
+/// 排队任务会从 `download-queue.json` 恢复并从头下载（暂存不续传）。
 pub fn cleanup_work_dirs(cache_dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(cache_dir.join("dl-work"));
 }
 
 pub fn bind(app_data_dir: &Path) {
     INDEX.bind(app_data_dir);
+    queue::bind(app_data_dir);
+}
+
+pub fn restore_queue(app: tauri::AppHandle) {
+    queue::restore(app);
 }
 
 /// Whether `path` is inside `root` (symlinks resolved), for `/vod` and cache_clear safety.

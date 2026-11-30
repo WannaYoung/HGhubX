@@ -413,3 +413,24 @@ pub fn ensure_series_folder(root: &Path, folder: &str) -> Result<PathBuf, String
     std::fs::create_dir_all(&path).map_err(|e| format!("创建剧目录失败：{e}"))?;
     Ok(path)
 }
+
+#[cfg(test)]
+mod variant_tests {
+    use super::pick_variant_url;
+
+    #[test]
+    fn pick_variant_prefers_hevc_when_requested_else_highest_bandwidth() {
+        let text = r#"#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=800000,CODECS="avc1.4d401f"
+http://ex/low.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="hvc1.1.6.L93.B0"
+http://ex/hevc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="avc1.640028"
+http://ex/high.m3u8
+"#;
+        let hevc = pick_variant_url("http://ex/master.m3u8", text, true).unwrap();
+        assert!(hevc.contains("hevc"), "{hevc}");
+        let high = pick_variant_url("http://ex/master.m3u8", text, false).unwrap();
+        assert!(high.contains("high"), "{high}");
+    }
+}

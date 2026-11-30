@@ -64,7 +64,7 @@ NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；
 
 ## 失败行为
 
-- 主播放列表有多个变体时选带宽最高者（偏好 HEVC 时优先 `hvc1`/`hev1`）；多个 `EXT-X-KEY` 分别保存为 `key_{i}.bin`；出现多个不同 `EXT-X-MAP` 的流直接报「暂不支持」。不检查磁盘剩余空间（待核实可用方案）
+- 主播放列表有多个变体时选带宽最高者（偏好 HEVC 时优先 `hvc1`/`hev1`）；多个 `EXT-X-KEY` 分别保存为 `key_{i}.bin`；出现多个不同 `EXT-X-MAP` 的流直接报「暂不支持」。开始下载前用 `statvfs` / `GetDiskFreeSpaceExW` 检查根目录所在卷，剩余不足 256 MB 时任务失败
 - 有 ffmpeg：转封装为 `{剧名}_S01Exx.mp4`；ffmpeg 失败、超时（20 分钟）时回退到下面的内置路径，取消会立即终止子进程
 - 无 ffmpeg（常见于 Android）：先 AES-128 解密；fMP4 流式拼接为 `.mp4`；MPEG-TS 通过内置纯 Rust `ts2mp4` 转封装为单文件 `{剧名}_S01Exx.mp4`（支持 H.264/HEVC + AAC）；仅在解析失败时才兜底落盘本地片包 `{剧名}_S01Exx/index.m3u8`
 - 直链（非 HLS）下载走 `stream::download_to_file`：流式写 `.part` 后 `rename`，只对连接（15 秒）与持续 30 秒无数据设上限，服务器给出 `Content-Length` 时校验完整；取消、失败、长度不符都会删除 `.part`；URL/DNS/重定向检查与其它抓取一致（`get_with_dns`）
@@ -74,11 +74,17 @@ NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；
 ## 清缓存与暂存目录
 
 `cache_clear` 只清 WebView/媒体内存缓存，**永不删除**下载根目录，也跳过缓存目录下的 `dl-work`（进行中任务的分片暂存）。设置页文案已声明保留已下载剧集。
-分片暂存在 `{app_cache_dir}/dl-work`；任务不跨重启续传，应用启动时（队列启动前）整个 `dl-work` 会被清空。
+分片暂存在 `{app_cache_dir}/dl-work`；应用启动时（恢复队列前）整个 `dl-work` 会被清空。未完成任务写入 `{app_data_dir}/download-queue.json`，启动后按「排队中」恢复并从头下载（暂存不续传）。
 
 `vod_key` 是随机 16 字节十六进制令牌，写在索引里，不能由剧集编号推出；重新下载沿用已有令牌，旧版本形如 `source:video:ep` 的令牌在加载索引时升级为随机令牌。
 
 `download_root`、`download_list`、`download_enqueue`、`download_set_root`、`download_delete_*` 为 `async` 命令，阻塞的文件系统操作放在 `spawn_blocking`；`download_pick_root` 保持同步（桌面文件对话框需要主线程）。
+
+## 本地播放
+
+`LocalPlayerPage`：按账号观看历史续播同一 `videoId`+集数；顶部可选倍速（写入 `hghubx_local_play_rate`）；播放中每 5 秒把进度写入账号历史。
+
+前端 `DownloadProvider` 把库数据与任务进度拆开：设置页等只订库数据；选集角标订状态指纹；下载列表订完整进度。
 
 ## 验证
 

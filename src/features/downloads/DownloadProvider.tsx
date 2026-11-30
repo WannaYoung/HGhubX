@@ -1,5 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { api } from "../../shared/api/api";
 import { useStore } from "../../shared/model/store";
 import { tr } from "../../shared/i18n";
@@ -20,14 +23,12 @@ type EnqueueArgs = {
   finished?: boolean | null;
 };
 
-type DownloadContextValue = {
+type DownloadLibraryValue = {
   ready: boolean;
   root: DownloadRootInfo | null;
   presets: DownloadRootPreset[];
   series: DownloadSeriesRecord[];
   episodes: DownloadEpisodeRecord[];
-  jobs: DownloadJob[];
-  activeCount: number;
   refresh: () => Promise<void>;
   enqueue: (args: EnqueueArgs) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
@@ -40,13 +41,18 @@ type DownloadContextValue = {
   openRoot: () => Promise<void>;
   requestStoragePermission: () => boolean;
   canRequestStoragePermission: boolean;
+};
+
+type DownloadContextValue = DownloadLibraryValue & {
+  jobs: DownloadJob[];
+  activeCount: number;
   episodeState: (videoId: number, ep: number) => {
     done: DownloadEpisodeRecord | null;
     job: DownloadJob | null;
   };
 };
 
-const DownloadContext = createContext<DownloadContextValue | null>(null);
+const LibraryContext = createContext<DownloadLibraryValue | null>(null);
 
 /** Tauri `invoke` rejects with the Rust `Err(String)` itself, not an `Error`. */
 function errorText(e: unknown, fallback: string): string {
@@ -59,22 +65,76 @@ function isActiveStatus(status: DownloadJob["status"]) {
   return status === "queued" || status === "fetching" || status === "remuxing";
 }
 
+function statusFingerprint(jobs: DownloadJob[]): string {
+  return jobs
+    .map((j) => `${j.sourceId}:${j.videoId}:${j.ep}:${j.status}`)
+    .sort()
+    .join("|");
+}
+
+/** 进度与状态分轨：选集面板只订阅状态指纹，避免每个字节进度拖着整棵树重渲染。 */
+const jobsStore = {
+  jobs: [] as DownloadJob[],
+  version: 0,
+  statusVersion: 0,
+  statusKey: "",
+  listeners: new Set<() => void>(),
+  set(next: DownloadJob[]) {
+    const prevKey = this.statusKey;
+    const nextKey = statusFingerprint(next);
+    this.jobs = next;
+    this.version += 1;
+    this.statusKey = nextKey;
+    if (nextKey !== prevKey) this.statusVersion += 1;
+    for (const listener of this.listeners) listener();
+  },
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  },
+};
+
+function useJobsSnapshot(): DownloadJob[] {
+  const version = useSyncExternalStore(
+    (onStoreChange) => jobsStore.subscribe(onStoreChange),
+    () => jobsStore.version,
+    () => 0,
+  );
+  void version;
+  return jobsStore.jobs;
+}
+
+/** 订阅完整任务列表（含进度字段）；下载列表页、进度环使用。 */
+export function useDownloadJobs(): DownloadJob[] {
+  return useJobsSnapshot();
+}
+
+/** 只在排队/下载/封装/完成等状态变化时更新，忽略纯进度字段。 */
+export function useDownloadStatusVersion(): number {
+  return useSyncExternalStore(
+    (onStoreChange) => jobsStore.subscribe(onStoreChange),
+    () => jobsStore.statusVersion,
+    () => 0,
+  );
+}
+
 export function DownloadProvider({ children }: { children: ReactNode }) {
   const { activeSource, preferHevc, toast } = useStore();
   const sourceId = activeSource?.id ?? "";
+  const sourceIdRef = useRef(sourceId);
+  sourceIdRef.current = sourceId;
   const [ready, setReady] = useState(false);
   const [root, setRoot] = useState<DownloadRootInfo | null>(null);
   const [presets, setPresets] = useState<DownloadRootPreset[]>([]);
   const [series, setSeries] = useState<DownloadSeriesRecord[]>([]);
   const [episodes, setEpisodes] = useState<DownloadEpisodeRecord[]>([]);
-  const [jobs, setJobs] = useState<DownloadJob[]>([]);
 
   const applyLibrary = useCallback((lib: DownloadLibrary) => {
     setRoot(lib.root);
     setPresets(lib.presets ?? []);
     setSeries(lib.series);
     setEpisodes(lib.episodes);
-    setJobs(lib.jobs);
+    jobsStore.set(lib.jobs);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -95,15 +155,12 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     let unlisten: (() => void) | undefined;
     void listen<DownloadJob>("hg:download-progress", (event) => {
       const job = event.payload;
-      setJobs((prev) => {
-        const idx = prev.findIndex(
-          (j) => j.id === job.id || (j.sourceId === job.sourceId && j.videoId === job.videoId && j.ep === job.ep),
-        );
-        if (idx < 0) return [...prev, job];
-        const next = prev.slice();
-        next[idx] = job;
-        return next;
-      });
+      const prev = jobsStore.jobs;
+      const idx = prev.findIndex(
+        (j) => j.id === job.id || (j.sourceId === job.sourceId && j.videoId === job.videoId && j.ep === job.ep),
+      );
+      const next = idx < 0 ? [...prev, job] : prev.map((j, i) => (i === idx ? job : j));
+      jobsStore.set(next);
       if (job.status === "done") {
         void refresh();
       }
@@ -140,12 +197,10 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       if (queued > 0) toast(tr("已加入下载队列（{0} 集）", queued), "ok");
       else if (already > 0) toast(tr("所选剧集已下载"), "info");
       else toast(tr("没有新的下载任务"), "info");
-      setJobs((prev) => {
-        const keyOf = (j: DownloadJob) => `${j.sourceId}:${j.videoId}:${j.ep}`;
-        const map = new Map(prev.map((j) => [keyOf(j), j]));
-        for (const job of created) map.set(keyOf(job), job);
-        return [...map.values()];
-      });
+      const keyOf = (j: DownloadJob) => `${j.sourceId}:${j.videoId}:${j.ep}`;
+      const map = new Map(jobsStore.jobs.map((j) => [keyOf(j), j]));
+      for (const job of created) map.set(keyOf(job), job);
+      jobsStore.set([...map.values()]);
     } catch (e) {
       toast(errorText(e, tr("下载失败")), "info");
     }
@@ -262,49 +317,73 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     }
   }, [toast]);
 
-  const episodeState = useCallback((videoId: number, ep: number) => {
-    const done = episodes.find((e) => e.sourceId === sourceId && e.videoId === videoId && e.ep === ep) ?? null;
-    const job = jobs
-      .filter((j) => j.sourceId === sourceId && j.videoId === videoId && j.ep === ep)
-      .sort((a, b) => {
-        const rank = (s: DownloadJob["status"]) =>
-          s === "fetching" || s === "remuxing" ? 0 : s === "queued" ? 1 : s === "error" ? 2 : 3;
-        return rank(a.status) - rank(b.status);
-      })[0] ?? null;
-    return { done, job };
-  }, [episodes, jobs, sourceId]);
+  const library = useMemo<DownloadLibraryValue>(() => ({
+    ready, root, presets, series, episodes,
+    refresh, enqueue, cancelJob, cancelSeries, deleteEpisode, deleteSeries,
+    pickRoot, setRootPath, resetRoot, openRoot,
+    requestStoragePermission, canRequestStoragePermission,
+  }), [
+    ready, root, presets, series, episodes,
+    refresh, enqueue, cancelJob, cancelSeries, deleteEpisode, deleteSeries,
+    pickRoot, setRootPath, resetRoot, openRoot,
+    requestStoragePermission, canRequestStoragePermission,
+  ]);
 
+  return <LibraryContext.Provider value={library}>{children}</LibraryContext.Provider>;
+}
+
+function pickEpisodeJob(jobs: DownloadJob[], sourceId: string, videoId: number, ep: number): DownloadJob | null {
+  return jobs
+    .filter((j) => j.sourceId === sourceId && j.videoId === videoId && j.ep === ep)
+    .sort((a, b) => {
+      const rank = (s: DownloadJob["status"]) =>
+        s === "fetching" || s === "remuxing" ? 0 : s === "queued" ? 1 : s === "error" ? 2 : 3;
+      return rank(a.status) - rank(b.status);
+    })[0] ?? null;
+}
+
+export function useDownloads(): DownloadContextValue {
+  const library = useContext(LibraryContext);
+  if (!library) {
+    throw new Error("useDownloads must be used within DownloadProvider");
+  }
+  const jobs = useJobsSnapshot();
+  const { activeSource } = useStore();
+  const sourceId = activeSource?.id ?? "";
   const activeCount = useMemo(
     () => jobs.filter((j) => isActiveStatus(j.status)).length,
     [jobs],
   );
-
-  const value = useMemo<DownloadContextValue>(() => ({
-    ready, root, presets, series, episodes, jobs, activeCount,
-    refresh, enqueue, cancelJob, cancelSeries, deleteEpisode, deleteSeries,
-    pickRoot, setRootPath, resetRoot, openRoot,
-    requestStoragePermission, canRequestStoragePermission, episodeState,
-  }), [
-    ready, root, presets, series, episodes, jobs, activeCount,
-    refresh, enqueue, cancelJob, cancelSeries, deleteEpisode, deleteSeries,
-    pickRoot, setRootPath, resetRoot, openRoot,
-    requestStoragePermission, canRequestStoragePermission, episodeState,
-  ]);
-
-  return <DownloadContext.Provider value={value}>{children}</DownloadContext.Provider>;
+  const episodeState = useCallback((videoId: number, ep: number) => {
+    const done = library.episodes.find((e) => e.sourceId === sourceId && e.videoId === videoId && e.ep === ep) ?? null;
+    return { done, job: pickEpisodeJob(jobs, sourceId, videoId, ep) };
+  }, [jobs, library.episodes, sourceId]);
+  return { ...library, jobs, activeCount, episodeState };
 }
 
-export function useDownloads(): DownloadContextValue {
-  const ctx = useContext(DownloadContext);
-  if (!ctx) {
-    throw new Error("useDownloads must be used within DownloadProvider");
-  }
-  return ctx;
+/** 库数据 + 动作；不订阅字节级进度（设置页、选目录等）。 */
+export function useDownloadsOptional(): DownloadContextValue | null {
+  const library = useContext(LibraryContext);
+  const { activeSource } = useStore();
+  const sourceId = activeSource?.id ?? "";
+  return useMemo(() => {
+    if (!library) return null;
+    const jobs = jobsStore.jobs;
+    return {
+      ...library,
+      jobs,
+      activeCount: jobs.filter((j) => isActiveStatus(j.status)).length,
+      episodeState: (videoId: number, ep: number) => {
+        const done = library.episodes.find((e) => e.sourceId === sourceId && e.videoId === videoId && e.ep === ep) ?? null;
+        return { done, job: pickEpisodeJob(jobsStore.jobs, sourceId, videoId, ep) };
+      },
+    };
+  }, [library, sourceId, library?.episodes]);
 }
 
 /** Safe hook for panels that may render outside the provider during tests. */
-export function useDownloadsOptional(): DownloadContextValue | null {
-  return useContext(DownloadContext);
+export function useDownloadsLibraryOptional(): DownloadLibraryValue | null {
+  return useContext(LibraryContext);
 }
 
 export function downloadProgressPercent(job: DownloadJob | null | undefined): number {

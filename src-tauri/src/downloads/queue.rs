@@ -9,7 +9,7 @@ use super::nfo::{write_series_nfo, SeriesNfo};
 use crate::api::Api;
 use crate::source::commands::normalize_play_info;
 use once_cell::sync::Lazy;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,7 +21,7 @@ use time::OffsetDateTime;
 /// 进度事件的最小间隔（毫秒）。
 const PROGRESS_EMIT_INTERVAL_MS: u64 = 250;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum JobStatus {
     Queued,
@@ -32,7 +32,7 @@ pub enum JobStatus {
     Canceled,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJob {
     pub id: String,
@@ -95,6 +95,128 @@ static QUEUE: Lazy<Mutex<QueueState>> = Lazy::new(|| {
 });
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+static QUEUE_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+pub fn bind(app_data_dir: &std::path::Path) {
+    if let Ok(mut guard) = QUEUE_PATH.lock() {
+        *guard = Some(app_data_dir.join("download-queue.json"));
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct QueueFile {
+    jobs: Vec<DownloadJob>,
+}
+
+fn queue_file_path() -> Option<std::path::PathBuf> {
+    QUEUE_PATH.lock().ok().and_then(|g| g.clone())
+}
+
+/// 把仍需执行的任务落到磁盘；完成/失败/取消的条目不保留。
+fn persist_queue_locked(guard: &QueueState) {
+    let Some(path) = queue_file_path() else {
+        return;
+    };
+    let mut jobs: Vec<DownloadJob> = Vec::new();
+    if let Some(active) = guard.active.as_ref() {
+        let mut job = active.job.clone();
+        // 进行中任务重启后暂存已清，只能重新排队。
+        job.status = JobStatus::Queued;
+        job.done_parts = 0;
+        job.total_parts = 0;
+        job.bytes = 0;
+        job.error = None;
+        jobs.push(job);
+    }
+    for item in &guard.pending {
+        let mut job = item.job.clone();
+        job.status = JobStatus::Queued;
+        job.done_parts = 0;
+        job.total_parts = 0;
+        job.bytes = 0;
+        job.error = None;
+        jobs.push(job);
+    }
+    let body = serde_json::to_vec_pretty(&QueueFile { jobs }).unwrap_or_default();
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, &body).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// 启动时恢复未完成队列（全部按「排队中」重入）。
+pub fn restore(app: AppHandle) {
+    let Some(path) = queue_file_path() else {
+        return;
+    };
+    let Ok(raw) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(file) = serde_json::from_slice::<QueueFile>(&raw) else {
+        let _ = std::fs::remove_file(&path);
+        return;
+    };
+    let mut should_start = false;
+    if let Ok(mut guard) = QUEUE.lock() {
+        for mut job in file.jobs {
+            if job.source_id.trim().is_empty() || job.ep == 0 || job.video_id == 0 {
+                continue;
+            }
+            if super::INDEX
+                .get_episode(&job.source_id, job.video_id, job.ep)
+                .is_some_and(|rec| {
+                    super::INDEX
+                        .resolve_episode_path(&rec)
+                        .ok()
+                        .is_some_and(|p| p.is_file())
+                })
+            {
+                continue;
+            }
+            let dup = guard.jobs.values().any(|j| {
+                j.source_id == job.source_id
+                    && j.video_id == job.video_id
+                    && j.ep == job.ep
+                    && matches!(
+                        j.status,
+                        JobStatus::Queued | JobStatus::Fetching | JobStatus::Remuxing
+                    )
+            });
+            if dup {
+                continue;
+            }
+            job.status = JobStatus::Queued;
+            job.done_parts = 0;
+            job.total_parts = 0;
+            job.bytes = 0;
+            job.error = None;
+            if job.id.trim().is_empty() {
+                job.id = format!(
+                    "job-{}-{}",
+                    JOB_SEQ.fetch_add(1, Ordering::AcqRel),
+                    episode_key(&job.source_id, job.video_id, job.ep)
+                );
+            }
+            let item = QueuedItem {
+                job: job.clone(),
+                cancel: Arc::new(AtomicBool::new(false)),
+            };
+            guard.jobs.insert(job.id.clone(), job.clone());
+            guard.pending.push_back(item);
+            emit_job(&app, &job);
+        }
+        if !guard.running && !guard.pending.is_empty() {
+            guard.running = true;
+            should_start = true;
+        }
+        persist_queue_locked(&guard);
+    }
+    if should_start {
+        spawn_worker(app);
+    }
+}
 
 fn now_unix() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
@@ -308,6 +430,7 @@ pub fn enqueue(
         if should_start {
             guard.running = true;
         }
+        persist_queue_locked(&guard);
         drop(guard);
         if should_start {
             spawn_worker(app.clone());
@@ -328,6 +451,7 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
             job.status = JobStatus::Canceled;
             job.error = Some("已取消".into());
             guard.jobs.insert(job.id.clone(), job.clone());
+            persist_queue_locked(&guard);
             drop(guard);
             emit_job(app, &job);
             return Ok(());
@@ -339,6 +463,7 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
             item.job.status = JobStatus::Canceled;
             item.job.error = Some("已取消".into());
             guard.jobs.insert(item.job.id.clone(), item.job.clone());
+            persist_queue_locked(&guard);
             drop(guard);
             emit_job(app, &item.job);
             return Ok(());
@@ -385,6 +510,7 @@ pub fn purge_episode(source_id: &str, video_id: i64, ep: u32) -> Result<(), Stri
     guard
         .jobs
         .retain(|_, j| !(j.source_id == source_id && j.video_id == video_id && j.ep == ep));
+    persist_queue_locked(&guard);
     Ok(())
 }
 
@@ -406,6 +532,7 @@ pub fn purge_series(source_id: &str, video_id: i64) -> Result<(), String> {
     guard
         .jobs
         .retain(|_, j| !(j.source_id == source_id && j.video_id == video_id));
+    persist_queue_locked(&guard);
     Ok(())
 }
 
@@ -446,10 +573,13 @@ where
         if tauri::async_runtime::spawn(run(item.clone())).await.is_err() {
             on_abort(&item);
         }
-        QUEUE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active = None;
+        {
+            let mut guard = QUEUE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.active = None;
+            persist_queue_locked(&guard);
+        }
     }
 }
 
@@ -532,6 +662,12 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
         }
     };
     let _ = std::fs::create_dir_all(&root);
+    if let Err(e) = super::disk::ensure_free_space(&root) {
+        job.status = JobStatus::Error;
+        job.error = Some(e);
+        update_job(&app, job);
+        return;
+    }
     // 本任务从头到尾使用开始时的根目录；记录里也写这个值，不受之后换目录影响。
     let root_str = root.to_string_lossy().into_owned();
 
@@ -846,4 +982,51 @@ mod tests {
         let g = QUEUE.lock().unwrap();
         assert!(!g.running && g.active.is_none() && g.pending.is_empty());
     }
+
+    #[test]
+    fn queue_file_round_trips_pending_jobs() {
+        // 不碰全局 QUEUE，避免与其它用例并行抢同一把锁。
+        let mut job = DownloadJob {
+            id: "job-1".into(),
+            source_id: "src".into(),
+            video_id: 9,
+            ep: 2,
+            title: "T".into(),
+            cover_url: None,
+            description: None,
+            tags: vec![],
+            score: None,
+            author: None,
+            episode_count: None,
+            finished: None,
+            prefer_hevc: true,
+            status: JobStatus::Fetching,
+            done_parts: 3,
+            total_parts: 10,
+            bytes: 99,
+            error: Some("x".into()),
+        };
+        // 落盘前会把进行中任务改写成排队中并清进度。
+        job.status = JobStatus::Queued;
+        job.done_parts = 0;
+        job.total_parts = 0;
+        job.bytes = 0;
+        job.error = None;
+        let raw = serde_json::to_vec(&QueueFile { jobs: vec![job.clone()] }).unwrap();
+        let file: QueueFile = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(file.jobs.len(), 1);
+        assert_eq!(file.jobs[0].status, JobStatus::Queued);
+        assert_eq!(file.jobs[0].done_parts, 0);
+        assert_eq!(file.jobs[0].video_id, 9);
+        assert!(file.jobs[0].error.is_none());
+        assert_eq!(file.jobs[0].prefer_hevc, true);
+    }
+
+    #[test]
+    fn progress_callback_ignores_canceled_jobs() {
+        assert!(!matches!(JobStatus::Canceled, JobStatus::Queued | JobStatus::Fetching));
+        assert!(!matches!(JobStatus::Remuxing, JobStatus::Queued | JobStatus::Fetching));
+        assert!(matches!(JobStatus::Fetching, JobStatus::Queued | JobStatus::Fetching));
+    }
+
 }

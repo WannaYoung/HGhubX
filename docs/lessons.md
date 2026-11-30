@@ -95,3 +95,4 @@
 2. 加一条能让旧代码失败的测试，并在本表新增一行。
 3. 来源列写真实 commit/PR 或代码路径；不确定的写“待核实”，不要猜编号。
 | 2026-11-30 | 下载性能与健壮性批量优化 | HLS 分片串行拖慢下载；进度事件过密；ffmpeg 失败即整集失败；索引写失败仍显示完成；`vod_key` 可由编号推出；崩溃遗留 `dl-work`；清缓存会删进行中任务的暂存 | 抓取、转封装、索引写入各环节缺少并发、回退、超时与错误上报 | 分片并发 4 路；进度限频且不覆盖终态；ffmpeg 失败回退内置转封装并有超时与取消；索引写入失败落为任务失败；`vod_key` 用随机令牌；启动清理 `dl-work` 且清缓存跳过它 | 常驻回归待核实（未经维护者同意不新增测试）；代码 `src-tauri/src/downloads/{hls_job,remux,queue,index}.rs`、`src-tauri/src/cache.rs` |
+| 2026-11-30 | 下载收尾：进度订阅、磁盘、队列、本地播放、purity | 选集面板随进度整树重渲染；空间不足仍开下；重启丢队列；本地播放无续播倍速；默认源 URL 触发 purity | Provider 未拆进度订阅；无磁盘探测；队列仅内存；本地播放过简；输入框硬编码 CDN 源 | 进度/状态分轨订阅；启动前检查剩余空间；排队任务落盘并恢复；本地播放续播/倍速/历史；清空默认源 URL | `src/features/downloads/DownloadProvider.tsx`、`LocalPlayerPage.tsx`、`src-tauri/src/downloads/{disk,queue}.rs`；回归 `downloads::disk::`、`queue_file_round_trips`、`variant_tests`、`index::legacy_vod_keys` |

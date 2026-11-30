@@ -1,7 +1,7 @@
 import { Button } from "../../shared/ui/ios/controls";
 import { ICheck, IDownload } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
-import { downloadProgressLabel, useDownloadsOptional } from "./DownloadProvider";
+import { downloadProgressLabel, useDownloadJobs, useDownloadsOptional } from "./DownloadProvider";
 
 function Ring({ ratio }: { ratio: number }) {
   const r = 7;
@@ -28,7 +28,9 @@ export function EpisodeDownloadButton({
   className?: string;
 }) {
   const downloads = useDownloadsOptional();
+  const jobs = useDownloadJobs();
   if (!downloads) return null;
+  void jobs;
   const { done, job } = downloads.episodeState(videoId, ep);
   const active = job && (job.status === "queued" || job.status === "fetching" || job.status === "remuxing");
   const ratio = job && job.totalParts > 0 ? job.doneParts / job.totalParts : job?.status === "remuxing" ? 0.95 : 0.15;

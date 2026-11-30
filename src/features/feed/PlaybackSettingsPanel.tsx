@@ -2,7 +2,7 @@ import { Button, SegmentedControl, Surface } from "../../shared/ui/ios/controls"
 import { Toggle } from "../../shared/ui/ui";
 import { IBoltF, IClock, IClose, IDownload, IExpand } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
-import { downloadProgressLabel, useDownloadsOptional } from "../downloads/DownloadProvider";
+import { downloadProgressLabel, useDownloadStatusVersion, useDownloadsOptional } from "../downloads/DownloadProvider";
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -26,6 +26,8 @@ export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, 
   finished?: boolean | null;
 }) {
   const downloads = useDownloadsOptional();
+  const statusVersion = useDownloadStatusVersion();
+  void statusVersion;
   const state = videoId != null && ep != null ? downloads?.episodeState(videoId, ep) : null;
   const done = Boolean(state?.done);
   const active = Boolean(state?.job && (state.job.status === "queued" || state.job.status === "fetching" || state.job.status === "remuxing"));

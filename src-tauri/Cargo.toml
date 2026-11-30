@@ -53,6 +53,7 @@ rquickjs = "0.14"
 hyper-util = { version = "0.1.21", features = ["client-proxy", "client-proxy-system"] }
 # 随机令牌：iOS 媒体回环 capability、离线下载播放令牌。
 getrandom = "=0.3.4"
+libc = "0.2"
 
 # Tauri already uses this WebKitGTK version/features; reuse it to configure only
 # the app WebView's local-media transport (see linux_webview.rs).

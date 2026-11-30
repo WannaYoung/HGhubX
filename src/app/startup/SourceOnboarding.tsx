@@ -13,7 +13,7 @@ import { buildDemoOfflinePackageJson } from "../../shared/lib/demoSource";
 import SubscriptionPicker from "../../features/settings/SubscriptionPicker";
 import TvQrSyncModal from "../../features/settings/TvQrSyncModal";
 
-const DEFAULT_SOURCE_URL = "https://cdn.jsdelivr.net/npm/hghg-src@latest/hg.json";
+const DEFAULT_SOURCE_URL = "";
 
 export default function SourceOnboarding({
   state,

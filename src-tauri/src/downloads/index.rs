@@ -378,3 +378,18 @@ impl DownloadIndex {
         super::layout::resolve_under_root(&root, &rel)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_vod_keys_are_detected_and_random_keys_are_opaque() {
+        assert!(is_legacy_vod_key("src:12:3"));
+        assert!(!is_legacy_vod_key("aabbccddeeff00112233445566778899"));
+        let key = new_vod_key().expect("rng");
+        assert_eq!(key.len(), 32);
+        assert!(!is_legacy_vod_key(&key));
+        assert!(!key.contains(':'));
+    }
+}
