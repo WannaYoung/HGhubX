@@ -35,6 +35,17 @@ pub struct DownloadLibrary {
     pub presets: Vec<DownloadRootPreset>,
 }
 
+/// 文件系统探测/递归删除/整库序列化都是阻塞调用，不能占着 IPC 异步线程。
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("后台任务失败：{e}"))?
+}
+
 fn can_native_pick() -> bool {
     cfg!(all(
         not(target_os = "android"),
@@ -105,9 +116,8 @@ fn root_presets() -> Vec<DownloadRootPreset> {
 }
 
 #[tauri::command]
-pub fn download_root(app: AppHandle) -> Result<DownloadRootInfo, String> {
-    let _ = app;
-    root_info()
+pub async fn download_root() -> Result<DownloadRootInfo, String> {
+    blocking(root_info).await
 }
 
 #[tauri::command]
@@ -125,7 +135,11 @@ fn ensure_no_active_jobs() -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn download_set_root(path: Option<String>) -> Result<DownloadRootInfo, String> {
+pub async fn download_set_root(path: Option<String>) -> Result<DownloadRootInfo, String> {
+    blocking(move || set_root_blocking(path)).await
+}
+
+fn set_root_blocking(path: Option<String>) -> Result<DownloadRootInfo, String> {
     ensure_no_active_jobs()?;
     let next = match path {
         None => None,
@@ -218,7 +232,11 @@ pub struct EnqueueRequest {
 }
 
 #[tauri::command]
-pub fn download_enqueue(app: AppHandle, req: EnqueueRequest) -> Result<Vec<DownloadJob>, String> {
+pub async fn download_enqueue(app: AppHandle, req: EnqueueRequest) -> Result<Vec<DownloadJob>, String> {
+    blocking(move || enqueue_blocking(app, req)).await
+}
+
+fn enqueue_blocking(app: AppHandle, req: EnqueueRequest) -> Result<Vec<DownloadJob>, String> {
     queue::enqueue(
         app,
         req.source_id,
@@ -239,14 +257,17 @@ pub fn download_enqueue(app: AppHandle, req: EnqueueRequest) -> Result<Vec<Downl
 }
 
 #[tauri::command]
-pub fn download_list() -> Result<DownloadLibrary, String> {
-    Ok(DownloadLibrary {
-        series: super::INDEX.list_series(),
-        episodes: super::INDEX.all_episodes(),
-        jobs: queue::list_jobs(),
-        root: root_info()?,
-        presets: root_presets(),
+pub async fn download_list() -> Result<DownloadLibrary, String> {
+    blocking(|| {
+        Ok(DownloadLibrary {
+            series: super::INDEX.list_series(),
+            episodes: super::INDEX.all_episodes(),
+            jobs: queue::list_jobs(),
+            root: root_info()?,
+            presets: root_presets(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -260,7 +281,11 @@ pub fn download_cancel_series(app: AppHandle, source_id: String, video_id: i64) 
 }
 
 #[tauri::command]
-pub fn download_delete_episode(source_id: String, video_id: i64, ep: u32) -> Result<(), String> {
+pub async fn download_delete_episode(source_id: String, video_id: i64, ep: u32) -> Result<(), String> {
+    blocking(move || delete_episode_blocking(source_id, video_id, ep)).await
+}
+
+fn delete_episode_blocking(source_id: String, video_id: i64, ep: u32) -> Result<(), String> {
     let _ = queue::purge_episode(&source_id, video_id, ep);
     if let Some(rec) = super::INDEX.remove_episode(&source_id, video_id, ep)? {
         if let Ok(path) = super::INDEX.resolve_episode_path(&rec) {
@@ -277,7 +302,11 @@ pub fn download_delete_episode(source_id: String, video_id: i64, ep: u32) -> Res
 }
 
 #[tauri::command]
-pub fn download_delete_series(source_id: String, video_id: i64) -> Result<(), String> {
+pub async fn download_delete_series(source_id: String, video_id: i64) -> Result<(), String> {
+    blocking(move || delete_series_blocking(source_id, video_id)).await
+}
+
+fn delete_series_blocking(source_id: String, video_id: i64) -> Result<(), String> {
     let _ = queue::purge_series(&source_id, video_id);
     let (removed_series, removed_eps) = super::INDEX.remove_series(&source_id, video_id)?;
     // 同一部剧的集可能分布在多个目录（旧版本曾把后续集写进 `剧名 (id)`；换过下载目录后

@@ -194,10 +194,11 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       const next = await api.downloadPickRoot();
       setRoot(next);
       toast(tr("已更新下载目录"), "ok");
+      await refresh();
     } catch (e) {
       toast(errorText(e, tr("未能选择目录")), "info");
     }
-  }, [toast]);
+  }, [refresh, toast]);
 
   const setRootPath = useCallback(async (path: string): Promise<boolean> => {
     try {

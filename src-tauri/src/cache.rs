@@ -366,6 +366,7 @@ pub async fn clear_all(webview: &tauri::Webview) -> Result<CacheClearReport, Str
     let app = webview.app_handle();
     let before = cache_stats(app).used_bytes;
     crate::media::clear_caches();
+    // Also keep `dl-work` (in-flight download staging): clearing mid-download would break jobs.
     // Intentionally never touch the offline download root (`app_data_dir/downloads`
     // or a user-chosen directory tracked by `downloads::INDEX`).
     if let Ok(cache_dir) = app.path().app_cache_dir() {
@@ -376,7 +377,7 @@ pub async fn clear_all(webview: &tauri::Webview) -> Result<CacheClearReport, Str
     let web_cache = {
         linux::clear(webview).await?;
         if let Ok(cache_dir) = app.path().app_cache_dir() {
-            remove_dir_contents_best_effort(&cache_dir, &["webkit"]);
+            remove_dir_contents_best_effort(&cache_dir, &["webkit", "dl-work"]);
         }
         true
     };
@@ -385,7 +386,7 @@ pub async fn clear_all(webview: &tauri::Webview) -> Result<CacheClearReport, Str
     let web_cache = {
         apple::clear();
         if let Ok(cache_dir) = app.path().app_cache_dir() {
-            remove_dir_contents_best_effort(&cache_dir, &[]);
+            remove_dir_contents_best_effort(&cache_dir, &["dl-work"]);
         }
         true
     };
@@ -409,7 +410,7 @@ pub async fn clear_all(webview: &tauri::Webview) -> Result<CacheClearReport, Str
     let web_cache = {
         if let Ok(cache_dir) = app.path().app_cache_dir() {
             // Live Chromium WebView HTTP cache is cleared via MainActivity's WebView.clearCache(true).
-            remove_dir_contents_best_effort(&cache_dir, &["webview"]);
+            remove_dir_contents_best_effort(&cache_dir, &["webview", "dl-work"]);
         }
         false
     };

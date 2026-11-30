@@ -97,6 +97,10 @@ pub fn write_series_nfo(series_dir: &Path, meta: &SeriesNfo) -> Result<(), Strin
         return Ok(());
     }
     let xml = render_tvshow_nfo(meta);
+    // 每集入队都会调用：内容没变就不重写，避免无谓磁盘写入与媒体库重扫。
+    if std::fs::read(&path).is_ok_and(|old| old == xml.as_bytes()) {
+        return Ok(());
+    }
     std::fs::write(&path, xml.as_bytes()).map_err(|e| format!("写入 NFO 失败：{e}"))?;
     Ok(())
 }

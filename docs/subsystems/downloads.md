@@ -53,7 +53,9 @@ NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；
 
 `queued → fetching → remuxing → done | error | canceled`
 
-并发：单 worker。整剧入队即多集依次执行。每个任务在独立 task 中运行，任务 panic 只记为该任务失败
+`remuxing` 只在分片全部落盘、转封装真正开始时设置；进度事件至少间隔 250 ms（完成时立即发出），已取消或已进入转封装的任务不接受迟到的进度。索引写入失败时任务落为失败（文件保留，重试直接命中「文件已存在」重新登记）。
+
+并发：单 worker，整剧入队即多集依次执行；单个 HLS 任务内分片 4 路并发下载（按序号落盘，任一片失败整任务失败）。每个任务在独立 task 中运行，任务 panic 只记为该任务失败
 （「下载任务异常中止，请重试」），队列继续执行后续任务，`running` 与 `active` 始终复位。
 
 任务只能在创建它的视频源下执行：`source_call("playback")` 走当前激活源，执行前与取得播放信息后各核对一次
@@ -62,15 +64,21 @@ NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；
 
 ## 失败行为
 
-- 有 ffmpeg：转封装为 `{剧名}_S01Exx.mp4`
-- 无 ffmpeg（常见于 Android）：先 AES-128 解密；fMP4 直接拼接为 `.mp4`；MPEG-TS 通过内置纯 Rust `ts2mp4` 转封装为单文件 `{剧名}_S01Exx.mp4`（支持 H.264/HEVC + AAC）；仅在解析失败时才兜底落盘本地片包 `{剧名}_S01Exx/index.m3u8`
+- 主播放列表有多个变体时选带宽最高者（偏好 HEVC 时优先 `hvc1`/`hev1`）；多个 `EXT-X-KEY` 分别保存为 `key_{i}.bin`；出现多个不同 `EXT-X-MAP` 的流直接报「暂不支持」。不检查磁盘剩余空间（待核实可用方案）
+- 有 ffmpeg：转封装为 `{剧名}_S01Exx.mp4`；ffmpeg 失败、超时（20 分钟）时回退到下面的内置路径，取消会立即终止子进程
+- 无 ffmpeg（常见于 Android）：先 AES-128 解密；fMP4 流式拼接为 `.mp4`；MPEG-TS 通过内置纯 Rust `ts2mp4` 转封装为单文件 `{剧名}_S01Exx.mp4`（支持 H.264/HEVC + AAC）；仅在解析失败时才兜底落盘本地片包 `{剧名}_S01Exx/index.m3u8`
 - 直链（非 HLS）下载走 `stream::download_to_file`：流式写 `.part` 后 `rename`，只对连接（15 秒）与持续 30 秒无数据设上限，服务器给出 `Content-Length` 时校验完整；取消、失败、长度不符都会删除 `.part`；URL/DNS/重定向检查与其它抓取一致（`get_with_dns`）
 - 无播放地址 / 拉流失败：脱敏错误写入任务，可再入队
 - `/vod` 仅映射索引内文件及其同目录安全分片名，越界 403；视频文件只读取请求的 Range 区间（单次最多 8 MiB，无 Range 时才整读 200），播放列表整读并改写
 
-## 清缓存
+## 清缓存与暂存目录
 
-`cache_clear` 只清 WebView/媒体内存缓存，**永不删除**下载根目录。设置页文案已声明保留已下载剧集。
+`cache_clear` 只清 WebView/媒体内存缓存，**永不删除**下载根目录，也跳过缓存目录下的 `dl-work`（进行中任务的分片暂存）。设置页文案已声明保留已下载剧集。
+分片暂存在 `{app_cache_dir}/dl-work`；任务不跨重启续传，应用启动时（队列启动前）整个 `dl-work` 会被清空。
+
+`vod_key` 是随机 16 字节十六进制令牌，写在索引里，不能由剧集编号推出；重新下载沿用已有令牌，旧版本形如 `source:video:ep` 的令牌在加载索引时升级为随机令牌。
+
+`download_root`、`download_list`、`download_enqueue`、`download_set_root`、`download_delete_*` 为 `async` 命令，阻塞的文件系统操作放在 `spawn_blocking`；`download_pick_root` 保持同步（桌面文件对话框需要主线程）。
 
 ## 验证
 

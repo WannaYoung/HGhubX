@@ -51,14 +51,13 @@ rquickjs = "0.14"
 # 与 reqwest 使用同一个匹配器判断各平台的目标代理，避免诊断/路由判断与实际连接不一致。
 # 此库和这些 feature 已由 reqwest 引入，不额外引入网络栈。
 hyper-util = { version = "0.1.21", features = ["client-proxy", "client-proxy-system"] }
+# 随机令牌：iOS 媒体回环 capability、离线下载播放令牌。
+getrandom = "=0.3.4"
 
 # Tauri already uses this WebKitGTK version/features; reuse it to configure only
 # the app WebView's local-media transport (see linux_webview.rs).
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 webkit2gtk = { version = "2.0.2", features = ["v2_40"] }
-
-[dev-dependencies]
-getrandom = "=0.3.4"
 
 # macOS 红绿灯垂直居中需要读取 AppKit 按钮尺寸（见 src/macos_titlebar.rs）。
 # 三者均已是 tao/wry 的间接依赖，版本与 Cargo.lock 一致；只开启用到的 feature。
@@ -76,7 +75,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-getrandom = "=0.3.4"
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3", default-features = false, features = [
   "std",

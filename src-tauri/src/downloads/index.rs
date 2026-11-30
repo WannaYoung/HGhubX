@@ -48,6 +48,18 @@ struct IndexFile {
     episodes: HashMap<String, EpisodeRecord>,
 }
 
+/// 播放令牌：随机、不可由 `source:video:ep` 推出。旧版本直接用 `episode_key` 当令牌。
+pub fn new_vod_key() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 旧式令牌形如 `source:video:ep`（含冒号）；随机令牌是纯十六进制。
+pub fn is_legacy_vod_key(key: &str) -> bool {
+    key.contains(':')
+}
+
 fn preferred_default_root(app_data_dir: &Path) -> PathBuf {
     #[cfg(target_os = "android")]
     {
@@ -106,6 +118,19 @@ impl DownloadIndex {
         }
         if let Ok(mut guard) = self.data.lock() {
             *guard = loaded;
+            // 把旧式（可猜）令牌升级为随机令牌；失败则保留旧令牌，播放不受影响。
+            let mut upgraded = false;
+            for record in guard.episodes.values_mut() {
+                if is_legacy_vod_key(&record.vod_key) {
+                    if let Some(key) = new_vod_key() {
+                        record.vod_key = key;
+                        upgraded = true;
+                    }
+                }
+            }
+            if upgraded {
+                let _ = self.persist_locked(&guard);
+            }
         }
     }
 

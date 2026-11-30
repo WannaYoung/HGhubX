@@ -2,8 +2,14 @@
 
 use aes::cipher::{BlockDecrypt, KeyInit};
 use aes::Aes128;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// ffmpeg 转封装（`-c copy`）的整体上限；超过说明进程卡死，改走内置转封装。
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
 #[cfg(target_os = "android")]
 fn android_native_lib_dir() -> Option<PathBuf> {
@@ -97,14 +103,14 @@ fn which_ffmpeg() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-fn remux_with_ffmpeg(ffmpeg: &Path, playlist: &Path, output_mp4: &Path) -> Result<(), String> {
+fn remux_with_ffmpeg(ffmpeg: &Path, playlist: &Path, output_mp4: &Path, cancel: &AtomicBool) -> Result<(), String> {
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败：{e}"))?;
     }
     let part = output_mp4.with_extension("mp4.part");
     let _ = std::fs::remove_file(&part);
 
-    let output = std::process::Command::new(ffmpeg)
+    let mut child = std::process::Command::new(ffmpeg)
         .arg("-y")
         .arg("-loglevel")
         .arg("error")
@@ -126,12 +132,50 @@ fn remux_with_ffmpeg(ffmpeg: &Path, playlist: &Path, output_mp4: &Path) -> Resul
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|e| format!("启动 ffmpeg 失败：{e}"))?;
 
-    if !output.status.success() {
+    // 单独线程取走 stderr，避免输出塞满管道让 ffmpeg 阻塞。
+    let stderr_reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.by_ref().take(64 * 1024).read_to_string(&mut text);
+            text
+        })
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("等待 ffmpeg 失败：{e}"));
+            }
+        }
+        if cancel.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&part);
+            return Err("已取消".into());
+        }
+        if started.elapsed() > FFMPEG_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&part);
+            return Err("转封装超时".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let stderr_text = stderr_reader
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
         let _ = std::fs::remove_file(&part);
-        let detail = String::from_utf8_lossy(&output.stderr)
+        let detail = stderr_text
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
@@ -297,17 +341,33 @@ fn concat_fmp4(work: &Path, playlist: &Path, output_mp4: &Path) -> Result<PathBu
     if !init.is_file() {
         return Err("缺少 fMP4 init 段".into());
     }
-    let mut out = std::fs::read(&init).map_err(|e| format!("读取 init 失败：{e}"))?;
-    for name in segment_names(playlist)? {
-        let chunk = std::fs::read(work.join(&name)).map_err(|e| format!("读取分片失败：{e}"))?;
-        out.extend_from_slice(&chunk);
-    }
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建输出目录失败：{e}"))?;
     }
     let part = output_mp4.with_extension("mp4.part");
-    std::fs::write(&part, &out).map_err(|e| format!("写入 MP4 失败：{e}"))?;
-    std::fs::rename(&part, output_mp4).map_err(|e| format!("写出 MP4 失败：{e}"))?;
+    // 逐段读写，内存里同一时刻只有一个分片，不随整集大小增长。
+    let result = (|| -> Result<(), String> {
+        let file = std::fs::File::create(&part).map_err(|e| format!("写入 MP4 失败：{e}"))?;
+        let mut out = std::io::BufWriter::with_capacity(256 * 1024, file);
+        let mut append = |path: &Path, what: &str| -> Result<(), String> {
+            let mut input = std::fs::File::open(path).map_err(|e| format!("读取{what}失败：{e}"))?;
+            std::io::copy(&mut input, &mut out).map_err(|e| format!("写入 MP4 失败：{e}"))?;
+            Ok(())
+        };
+        append(&init, " init ")?;
+        for name in segment_names(playlist)? {
+            append(&work.join(&name), "分片")?;
+        }
+        out.flush().map_err(|e| format!("写入 MP4 失败：{e}"))
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    std::fs::rename(&part, output_mp4).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("写出 MP4 失败：{e}")
+    })?;
     Ok(output_mp4.to_path_buf())
 }
 
@@ -330,7 +390,7 @@ fn pack_local_hls(work: &Path, playlist: &Path, output_mp4: &Path) -> Result<Pat
 
 /// Remux (or pack) a staged HLS directory. Returns the final playable file path
 /// (`.mp4` or `…/index.m3u8` for the no-ffmpeg MPEG-TS fallback).
-pub fn remux_hls_to_mp4(playlist: &Path, output_mp4: &Path) -> Result<PathBuf, String> {
+pub fn remux_hls_to_mp4(playlist: &Path, output_mp4: &Path, cancel: &AtomicBool) -> Result<PathBuf, String> {
     let work = playlist
         .parent()
         .ok_or_else(|| "临时目录无效".to_string())?;
@@ -340,8 +400,12 @@ pub fn remux_hls_to_mp4(playlist: &Path, output_mp4: &Path) -> Result<PathBuf, S
     prepare_clear_package(work, playlist)?;
 
     if let Some(ffmpeg) = resolve_ffmpeg() {
-        remux_with_ffmpeg(&ffmpeg, playlist, output_mp4)?;
-        return Ok(output_mp4.to_path_buf());
+        match remux_with_ffmpeg(&ffmpeg, playlist, output_mp4, cancel) {
+            Ok(()) => return Ok(output_mp4.to_path_buf()),
+            Err(e) if cancel.load(Ordering::Acquire) || e.contains("取消") => return Err(e),
+            // ffmpeg 版本不兼容、被杀毒拦截或卡死时，内置转封装通常仍能处理，不必让下载失败。
+            Err(_) => {}
+        }
     }
 
     if work.join("init.mp4").is_file() {

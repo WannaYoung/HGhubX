@@ -1,6 +1,8 @@
 //! Single-worker download queue with progress events.
 
-use super::hls_job::{download_stream_to_mp4, ensure_series_folder, fetch_poster_jpeg, pick_play_url, ProgressFn};
+use super::hls_job::{
+    download_stream_to_mp4, ensure_series_folder, fetch_poster_jpeg, pick_play_url, Fetched, ProgressFn,
+};
 use super::index::{EpisodeRecord, SeriesRecord};
 use super::layout::{episode_filename, episode_key, sanitize_title, series_folder_name, series_folder_name_with_id};
 use super::nfo::{write_series_nfo, SeriesNfo};
@@ -13,7 +15,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
+use std::time::Instant;
 use time::OffsetDateTime;
+
+/// 进度事件的最小间隔（毫秒）。
+const PROGRESS_EMIT_INTERVAL_MS: u64 = 250;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -597,47 +603,60 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     let cancel = item.cancel.clone();
     let app_progress = app.clone();
     let job_id = job.id.clone();
+    let progress_started = Instant::now();
+    let last_emit_ms = Arc::new(AtomicU64::new(0));
     let progress = ProgressFn {
         inner: Arc::new(move |done, total, bytes| {
-            if let Ok(mut guard) = QUEUE.lock() {
-                if let Some(j) = guard.jobs.get_mut(&job_id) {
-                    j.done_parts = done;
-                    j.total_parts = total;
-                    j.bytes = bytes;
-                    j.status = JobStatus::Fetching;
-                    let snap = j.clone();
-                    drop(guard);
-                    emit_job(&app_progress, &snap);
-                }
+            let Ok(mut guard) = QUEUE.lock() else { return };
+            let Some(j) = guard.jobs.get_mut(&job_id) else { return };
+            // 已取消/已进入转封装的任务不能被迟到的进度写回「下载中」。
+            if !matches!(j.status, JobStatus::Queued | JobStatus::Fetching) {
+                return;
             }
+            j.done_parts = done;
+            j.total_parts = total;
+            j.bytes = bytes;
+            j.status = JobStatus::Fetching;
+            // 状态始终更新，但事件限频：每个分片都 emit 会让前端整树重渲染。
+            let finished = total > 0 && done >= total;
+            let now_ms = progress_started.elapsed().as_millis() as u64;
+            let prev = last_emit_ms.load(Ordering::Relaxed);
+            if !finished && prev != 0 && now_ms.saturating_sub(prev) < PROGRESS_EMIT_INTERVAL_MS {
+                return;
+            }
+            last_emit_ms.store(now_ms.max(1), Ordering::Relaxed);
+            let snap = j.clone();
+            drop(guard);
+            emit_job(&app_progress, &snap);
         }),
     };
 
-    let result = if is_hls {
+    let result: Result<Fetched, String> = if is_hls {
         job.status = JobStatus::Fetching;
         update_job(&app, job.clone());
         let remux_app = app.clone();
         let remux_id = job.id.clone();
-        // Switch status when remux begins — approximated after fetch returns into remux call inside download_stream.
-        let fetch = download_stream_to_mp4(
+        download_stream_to_mp4(
             &stream_url,
+            job.prefer_hevc,
             &work_dir,
             &output,
             cancel.clone(),
             Some(progress),
-        )
-        .await;
-        if fetch.is_ok() {
-            if let Ok(mut guard) = QUEUE.lock() {
+            // 分片全部落盘、转封装开始前切到「封装中」。
+            || {
+                let Ok(mut guard) = QUEUE.lock() else { return };
                 if let Some(j) = guard.jobs.get_mut(&remux_id) {
-                    j.status = JobStatus::Remuxing;
-                    let snap = j.clone();
-                    drop(guard);
-                    emit_job(&remux_app, &snap);
+                    if matches!(j.status, JobStatus::Fetching | JobStatus::Queued) {
+                        j.status = JobStatus::Remuxing;
+                        let snap = j.clone();
+                        drop(guard);
+                        emit_job(&remux_app, &snap);
+                    }
                 }
-            }
-        }
-        fetch
+            },
+        )
+        .await
     } else {
         // Progressive / MP4 URL: stream straight to a `.part` file (no whole-file buffering,
         // no wall-clock deadline; only stalls time out).
@@ -655,7 +674,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
                 Err("已取消".into())
             }
             Ok(bytes) => match std::fs::rename(&part, &output) {
-                Ok(()) => Ok(bytes),
+                Ok(()) => Ok(Fetched { bytes, actual_name: None }),
                 Err(e) => {
                     let _ = std::fs::remove_file(&part);
                     Err(format!("写入文件失败：{e}"))
@@ -668,7 +687,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     let _ = std::fs::remove_dir_all(&work_dir);
 
     match result {
-        Ok(bytes) => {
+        Ok(fetched) => {
             if cancel.load(Ordering::Acquire) {
                 let _ = std::fs::remove_file(&output);
                 let _ = std::fs::remove_dir_all(output.with_extension(""));
@@ -677,19 +696,12 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
                 update_job(&app, job);
                 return;
             }
-            let marker = output.with_extension("mp4.actual");
-            let actual_name = std::fs::read_to_string(&marker)
-                .ok()
-                .map(|s| s.trim().replace('\\', "/"))
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| file_name.clone());
-            let _ = std::fs::remove_file(&marker);
-            finalize_done(&app, &job, &root_str, &folder_name, &actual_name, bytes);
+            let actual_name = fetched.actual_name.unwrap_or_else(|| file_name.clone());
+            finalize_done(&app, &job, &root_str, &folder_name, &actual_name, fetched.bytes);
         }
         Err(e) => {
             let _ = std::fs::remove_file(&output);
             let _ = std::fs::remove_dir_all(output.with_extension(""));
-            let _ = std::fs::remove_file(output.with_extension("mp4.actual"));
             if e.contains("取消") || cancel.load(Ordering::Acquire) {
                 job.status = JobStatus::Canceled;
                 job.error = Some("已取消".into());
@@ -702,8 +714,16 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     }
 }
 
+/// 登记索引并把任务落为完成。索引写失败时任务落为失败而不是显示「已下载」：
+/// 文件已在盘上，用户重试时会直接命中「文件已存在」分支重新登记，不必重下。
 fn finalize_done(app: &AppHandle, job: &DownloadJob, root: &str, folder: &str, file_name: &str, bytes: u64) {
-    let vod_key = episode_key(&job.source_id, job.video_id, job.ep);
+    // 已有的非旧式令牌沿用，避免已打开的播放页因重登记而失效。
+    let vod_key = super::INDEX
+        .get_episode(&job.source_id, job.video_id, job.ep)
+        .map(|rec| rec.vod_key)
+        .filter(|key| !super::index::is_legacy_vod_key(key))
+        .or_else(super::index::new_vod_key)
+        .unwrap_or_else(|| episode_key(&job.source_id, job.video_id, job.ep));
     let series = SeriesRecord {
         source_id: job.source_id.clone(),
         video_id: job.video_id,
@@ -713,7 +733,6 @@ fn finalize_done(app: &AppHandle, job: &DownloadJob, root: &str, folder: &str, f
         has_poster: true,
         root: root.to_string(),
     };
-    let _ = super::INDEX.upsert_series(series);
     let episode = EpisodeRecord {
         source_id: job.source_id.clone(),
         video_id: job.video_id,
@@ -724,10 +743,16 @@ fn finalize_done(app: &AppHandle, job: &DownloadJob, root: &str, folder: &str, f
         prefer_hevc: job.prefer_hevc,
         bytes,
         completed_at: now_unix(),
-        vod_key: vod_key.clone(),
+        vod_key,
         root: root.to_string(),
     };
-    let _ = super::INDEX.upsert_episode(episode);
+    if let Err(e) = super::INDEX.upsert_series(series).and_then(|()| super::INDEX.upsert_episode(episode)) {
+        let mut failed = job.clone();
+        failed.status = JobStatus::Error;
+        failed.error = Some(redact_err(&e));
+        update_job(app, failed);
+        return;
+    }
 
     let mut done = job.clone();
     done.status = JobStatus::Done;
