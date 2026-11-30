@@ -527,6 +527,7 @@ class MainActivity : TauriActivity() {
     "ca8bce745da3ba68b20fefb4519dff510c5e5ec80e10d5c70cf607726bc7e893",
     "deb0f904aed65bd476c348675374934b650b06804a2f46a802f6b01554df78ec",
     "1de92db074a5045a9edeb0e8ad7f452d4ba473f460c4f05e6f251737c74f4a46",
+    "236ed33c726d32bd5aec8a533b31b721b976dcd819b5c4b4473cb00253240e60",
   ]);
   if (![templateActivity, patchedActivity].some((expected) => normalize(expected) === normalized) &&
       !previousPatchedHashes.has(createHash("sha256").update(normalized).digest("hex"))) {

@@ -19,7 +19,7 @@ function notifySourceChanged() {
   window.dispatchEvent(new CustomEvent("hg:source-changed"));
 }
 
-const DEFAULT_SOURCE_URL = "";
+const DEFAULT_SOURCE_URL = "https://cdn.jsdelivr.net/npm/hghg-src@latest/hg.json";
 
 export default function SourceManager({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { toast } = useStore();
