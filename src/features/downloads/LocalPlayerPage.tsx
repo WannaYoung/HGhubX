@@ -26,6 +26,7 @@ export default function LocalPlayerPage({
   const record = downloads?.episodes.find(
     (item) => item.vodKey === vodKey || (item.videoId === videoId && item.ep === ep),
   );
+  const hasRecord = Boolean(record);
   const isHls = Boolean(record?.fileName?.toLowerCase().endsWith(".m3u8"));
 
   useEffect(() => {
@@ -35,9 +36,10 @@ export default function LocalPlayerPage({
     let cancelled = false;
 
     const start = async () => {
-      // Prefer indexed type; fall back to probing playlist magic for older records.
+      // Indexed file type decides; only probe the playlist magic (a 16-byte range) when the
+      // record is not loaded yet.
       let useHls = isHls;
-      if (!useHls) {
+      if (!useHls && !hasRecord) {
         try {
           const head = await fetch(src, { method: "GET", headers: { Range: "bytes=0-15" } });
           const text = await head.text();
@@ -72,7 +74,7 @@ export default function LocalPlayerPage({
         video.load();
       }
     };
-  }, [src, isHls]);
+  }, [src, isHls, hasRecord]);
 
   return (
     <div className="ios-page absolute inset-0 bg-black flex flex-col">

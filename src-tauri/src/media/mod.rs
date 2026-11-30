@@ -18,7 +18,6 @@ use image::load_image;
 use segment::load_segment;
 pub(crate) use segment::{is_cached_segment, load_segment_raw};
 use response::{apply_byte_range, respond, segment_response, PROXIED_IMAGE_CACHE_CONTROL};
-pub(crate) use response::apply_byte_range as apply_byte_range_pub;
 
 /// 本平台自定义协议的完整基址。
 ///

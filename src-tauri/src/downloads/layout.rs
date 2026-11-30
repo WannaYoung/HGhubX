@@ -128,6 +128,18 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_never_yields_dot_names_or_reserved_devices() {
+        assert_eq!(sanitize_title(".", 3), "video_3");
+        assert_eq!(sanitize_title("..", 3), "video_3");
+        assert_eq!(sanitize_title(" . . ", 3), "video_3");
+        assert_eq!(sanitize_title("爱情.", 3), "爱情");
+        assert_eq!(sanitize_title("con", 3), "con_");
+        assert_eq!(sanitize_title("NUL.txt", 3), "NUL.txt_");
+        assert_eq!(sanitize_title("COM1", 3), "COM1_");
+        assert_eq!(sanitize_title("COM10", 3), "COM10");
+    }
+
+    #[test]
     fn episode_names_pad_two_digits() {
         assert_eq!(episode_filename("短剧", 1), "短剧_S01E01.mp4");
         assert_eq!(episode_filename("短剧", 12), "短剧_S01E12.mp4");
@@ -140,5 +152,7 @@ mod tests {
         assert!(resolve_under_root(root, Path::new("show/ep.mp4")).is_ok());
         assert!(resolve_under_root(root, Path::new("../etc/passwd")).is_err());
         assert!(resolve_under_root(root, Path::new("/etc/passwd")).is_err());
+        assert!(resolve_under_root(root, Path::new(".")).is_err());
+        assert!(resolve_under_root(root, Path::new("")).is_err());
     }
 }

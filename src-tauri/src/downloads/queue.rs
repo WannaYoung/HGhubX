@@ -630,24 +630,28 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
         }
         fetch
     } else {
-        // Progressive / MP4 URL: download bytes directly.
-        match crate::net::fetch_bytes(&stream_url).await {
-            Ok((_ctype, bytes)) => {
-                if cancel.load(Ordering::Acquire) {
-                    Err("已取消".into())
-                } else {
-                    let part = output.with_extension("mp4.part");
-                    match std::fs::write(&part, &bytes)
-                        .and_then(|_| std::fs::rename(&part, &output))
-                    {
-                        Ok(()) => Ok(bytes.len() as u64),
-                        Err(e) => {
-                            let _ = std::fs::remove_file(&part);
-                            Err(format!("写入文件失败：{e}"))
-                        }
-                    }
-                }
+        // Progressive / MP4 URL: stream straight to a `.part` file (no whole-file buffering,
+        // no wall-clock deadline; only stalls time out).
+        let part = output.with_extension("mp4.part");
+        let streamed = super::stream::download_to_file(&stream_url, &part, &cancel, |bytes, total| {
+            match total.filter(|t| *t > 0) {
+                Some(t) => progress.call((u128::from(bytes) * 1000 / u128::from(t)) as u32, 1000, bytes),
+                None => progress.call(0, 0, bytes),
             }
+        })
+        .await;
+        match streamed {
+            Ok(_) if cancel.load(Ordering::Acquire) => {
+                let _ = std::fs::remove_file(&part);
+                Err("已取消".into())
+            }
+            Ok(bytes) => match std::fs::rename(&part, &output) {
+                Ok(()) => Ok(bytes),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&part);
+                    Err(format!("写入文件失败：{e}"))
+                }
+            },
             Err(e) => Err(e),
         }
     };
@@ -725,4 +729,85 @@ fn finalize_done(app: &AppHandle, job: &DownloadJob, folder: &str, file_name: &s
 
 fn redact_err(msg: &str) -> String {
     crate::net::redact_error_proxy_auth(msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("hg_dl_test_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn later_episodes_reuse_the_series_folder() {
+        let root = tmp("reuse");
+        std::fs::create_dir_all(root.join("Show")).unwrap();
+        std::fs::write(root.join("Show/Show_S01E01.mp4"), b"x").unwrap();
+        // Indexed series keeps its folder even though the directory already exists.
+        assert_eq!(pick_folder("Show", 7, &root, Some("Show".into()), |_| false), "Show");
+        // Same title owned by another series gets a disambiguated folder.
+        assert_eq!(pick_folder("Show", 8, &root, None, |_| true), "Show (8)");
+        // Unindexed non-empty user folder is not reused.
+        assert_eq!(pick_folder("Show", 8, &root, None, |_| false), "Show (8)");
+        // Shell left by a failed first episode (poster/nfo only) is reusable.
+        let shell = root.join("Shell");
+        std::fs::create_dir_all(&shell).unwrap();
+        std::fs::write(shell.join("poster.jpg"), b"x").unwrap();
+        std::fs::write(shell.join("Shell.nfo"), b"x").unwrap();
+        assert_eq!(pick_folder("Shell", 9, &root, None, |_| false), "Shell");
+        assert_eq!(pick_folder("Fresh", 1, &root, None, |_| false), "Fresh");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_switch_is_rejected() {
+        assert!(ensure_source_active("a", "a").is_ok());
+        assert!(ensure_source_active("a", "b").is_err());
+        assert!(ensure_source_active("a", "").is_err());
+    }
+
+    #[test]
+    fn panicking_job_does_not_wedge_the_queue() {
+        use std::sync::atomic::AtomicUsize;
+        let mk = |id: &str| QueuedItem {
+            job: DownloadJob {
+                id: id.into(), source_id: "s".into(), video_id: 1, ep: 1, title: "t".into(),
+                cover_url: None, description: None, tags: vec![], score: None, author: None,
+                episode_count: None, finished: None, prefer_hevc: false, status: JobStatus::Queued,
+                done_parts: 0, total_parts: 0, bytes: 0, error: None,
+            },
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        {
+            let mut g = QUEUE.lock().unwrap();
+            g.pending.push_back(mk("boom"));
+            g.pending.push_back(mk("ok"));
+            g.running = true;
+        }
+        let ran = Arc::new(AtomicUsize::new(0));
+        let aborted = Arc::new(AtomicUsize::new(0));
+        let (r, a) = (ran.clone(), aborted.clone());
+        tauri::async_runtime::block_on(drain_queue(
+            move |item| {
+                let r = r.clone();
+                async move {
+                    if item.job.id == "boom" {
+                        panic!("boom");
+                    }
+                    r.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+            move |_| {
+                a.fetch_add(1, Ordering::SeqCst);
+            },
+        ));
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        assert_eq!(aborted.load(Ordering::SeqCst), 1);
+        let g = QUEUE.lock().unwrap();
+        assert!(!g.running && g.active.is_none() && g.pending.is_empty());
+    }
 }
