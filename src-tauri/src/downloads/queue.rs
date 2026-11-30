@@ -144,7 +144,7 @@ fn allocate_folder(source_id: &str, title: &str, video_id: i64, root: &std::path
         .series_folder(source_id, video_id)
         .filter(|f| super::layout::resolve_under_root(root, std::path::Path::new(f)).is_ok());
     pick_folder(title, video_id, root, own, |folder| {
-        super::INDEX.folder_claimed_by_other(folder, source_id, video_id)
+        super::INDEX.folder_claimed_by_other(&root.to_string_lossy(), folder, source_id, video_id)
     })
 }
 
@@ -156,6 +156,12 @@ fn ensure_source_active(job_source: &str, active_source: &str) -> Result<(), Str
     } else {
         Err("视频源已切换，请切回原视频源后重试".into())
     }
+}
+
+/// 是否还有排队或进行中的任务（更换下载目录前必须为空）。
+pub fn has_active_jobs() -> bool {
+    let guard = QUEUE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.active.is_some() || !guard.pending.is_empty()
 }
 
 pub fn list_jobs() -> Vec<DownloadJob> {
@@ -520,6 +526,8 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
         }
     };
     let _ = std::fs::create_dir_all(&root);
+    // 本任务从头到尾使用开始时的根目录；记录里也写这个值，不受之后换目录影响。
+    let root_str = root.to_string_lossy().into_owned();
 
     let folder_name = allocate_folder(&job.source_id, &job.title, job.video_id, &root);
     let series_dir = match ensure_series_folder(&root, &folder_name) {
@@ -553,7 +561,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     let output = series_dir.join(&file_name);
     let hls_pack = output.with_extension("").join("index.m3u8");
     if output.is_file() {
-        finalize_done(&app, &job, &folder_name, &file_name, output.metadata().map(|m| m.len()).unwrap_or(0));
+        finalize_done(&app, &job, &root_str, &folder_name, &file_name, output.metadata().map(|m| m.len()).unwrap_or(0));
         return;
     }
     if hls_pack.is_file() {
@@ -564,6 +572,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
         finalize_done(
             &app,
             &job,
+            &root_str,
             &folder_name,
             &rel,
             hls_pack.metadata().map(|m| m.len()).unwrap_or(0),
@@ -675,7 +684,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| file_name.clone());
             let _ = std::fs::remove_file(&marker);
-            finalize_done(&app, &job, &folder_name, &actual_name, bytes);
+            finalize_done(&app, &job, &root_str, &folder_name, &actual_name, bytes);
         }
         Err(e) => {
             let _ = std::fs::remove_file(&output);
@@ -693,7 +702,7 @@ async fn run_one(app: AppHandle, item: QueuedItem) {
     }
 }
 
-fn finalize_done(app: &AppHandle, job: &DownloadJob, folder: &str, file_name: &str, bytes: u64) {
+fn finalize_done(app: &AppHandle, job: &DownloadJob, root: &str, folder: &str, file_name: &str, bytes: u64) {
     let vod_key = episode_key(&job.source_id, job.video_id, job.ep);
     let series = SeriesRecord {
         source_id: job.source_id.clone(),
@@ -702,6 +711,7 @@ fn finalize_done(app: &AppHandle, job: &DownloadJob, folder: &str, file_name: &s
         folder: folder.to_string(),
         cover_url: job.cover_url.clone(),
         has_poster: true,
+        root: root.to_string(),
     };
     let _ = super::INDEX.upsert_series(series);
     let episode = EpisodeRecord {
@@ -715,6 +725,7 @@ fn finalize_done(app: &AppHandle, job: &DownloadJob, folder: &str, file_name: &s
         bytes,
         completed_at: now_unix(),
         vod_key: vod_key.clone(),
+        root: root.to_string(),
     };
     let _ = super::INDEX.upsert_episode(episode);
 

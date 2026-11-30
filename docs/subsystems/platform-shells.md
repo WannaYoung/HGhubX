@@ -52,7 +52,7 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
 3. `VideoSurface` 在 iOS 上不使用 `hg://`，而是先调 `media_http_origin()`。后端在第一次请求时
    绑定 `127.0.0.1:0`，生成 32 字节随机 capability，返回
    `http://127.0.0.1:<port>/<capability>`；URL 必须带这个前缀，Host 必须精确等于该端口，
-   只接受 `GET/HEAD`、`/hls`、`/seg`。最多 24 个连接、16 KiB 头和 64 个 header，读头 5 秒、
+   只接受 `GET/HEAD`、`/hls`、`/seg`，以及离线播放用的 `/vod`（只映射下载索引内文件，见 [`downloads.md`](downloads.md)）。最多 24 个连接、16 KiB 头和 64 个 header，读头 5 秒、
    整个请求 90 秒。
 4. `app_origin()` 只允许 Tauri 自身 origin，或 debug 下显式 `TAURI_DEV_HOST` 的 1420 端口；
    缺失 `Origin` 仍受 capability + Host 约束，放宽网络策略也不会放宽这个 loopback 边界。

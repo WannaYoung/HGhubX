@@ -115,8 +115,18 @@ pub fn download_root_presets() -> Result<Vec<DownloadRootPreset>, String> {
     Ok(root_presets())
 }
 
+/// 更换根目录前要求队列为空：任务按开始时的根目录写盘，运行中换目录只会让用户困惑。
+/// 已完成的下载记录自带落盘根目录，换目录后仍可播放与删除。
+fn ensure_no_active_jobs() -> Result<(), String> {
+    if queue::has_active_jobs() {
+        return Err("有下载任务进行中，请等待完成或先取消后再更换下载目录".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn download_set_root(path: Option<String>) -> Result<DownloadRootInfo, String> {
+    ensure_no_active_jobs()?;
     let next = match path {
         None => None,
         Some(p) => {
@@ -145,6 +155,7 @@ pub fn download_set_root(path: Option<String>) -> Result<DownloadRootInfo, Strin
 
 #[tauri::command]
 pub fn download_pick_root() -> Result<DownloadRootInfo, String> {
+    ensure_no_active_jobs()?;
     #[cfg(all(
         not(target_os = "android"),
         not(target_os = "ios"),
@@ -269,39 +280,37 @@ pub fn download_delete_episode(source_id: String, video_id: i64, ep: u32) -> Res
 pub fn download_delete_series(source_id: String, video_id: i64) -> Result<(), String> {
     let _ = queue::purge_series(&source_id, video_id);
     let (removed_series, removed_eps) = super::INDEX.remove_series(&source_id, video_id)?;
-    let root = super::INDEX.root().ok();
-    // 同一部剧的集可能分布在多个目录（旧版本曾把后续集写进 `剧名 (id)`），逐个目录清理。
-    let mut folders: Vec<String> = Vec::new();
+    // 同一部剧的集可能分布在多个目录（旧版本曾把后续集写进 `剧名 (id)`；换过下载目录后
+    // 还会分布在多个根目录），按各记录自带的根目录逐个清理。
+    let mut folders: Vec<(String, String)> = Vec::new();
     if let Some(series) = removed_series {
-        folders.push(series.folder);
+        folders.push((series.root, series.folder));
     }
     for rec in removed_eps {
-        if let Some(root) = root.as_ref() {
-            let rel = std::path::Path::new(&rec.folder).join(&rec.file_name);
-            if let Ok(path) = super::layout::resolve_under_root(root, &rel) {
-                if rec.file_name.ends_with("/index.m3u8") {
-                    if let Some(pack_dir) = path.parent() {
-                        let _ = std::fs::remove_dir_all(pack_dir);
-                    }
-                } else {
-                    let _ = std::fs::remove_file(path);
+        if let Ok(path) = super::INDEX.resolve_episode_path(&rec) {
+            if rec.file_name.ends_with("/index.m3u8") {
+                if let Some(pack_dir) = path.parent() {
+                    let _ = std::fs::remove_dir_all(pack_dir);
                 }
+            } else {
+                let _ = std::fs::remove_file(path);
             }
         }
-        folders.push(rec.folder);
+        folders.push((rec.root, rec.folder));
     }
-    folders.retain(|f| !f.is_empty());
+    folders.retain(|(_, f)| !f.is_empty());
     folders.sort();
     folders.dedup();
-    if let Some(root) = root {
-        for folder in folders {
-            // 目录仍被其它剧占用时保留；`resolve_under_root` 拒绝指向下载根的路径。
-            if super::INDEX.folder_claimed_by_other(&folder, &source_id, video_id) {
-                continue;
-            }
-            if let Ok(dir) = super::layout::resolve_under_root(&root, std::path::Path::new(&folder)) {
-                let _ = std::fs::remove_dir_all(dir);
-            }
+    for (record_root, folder) in folders {
+        let Ok(root) = super::INDEX.effective_root(&record_root) else {
+            continue;
+        };
+        // 目录仍被其它剧占用时保留；`resolve_under_root` 拒绝指向下载根的路径。
+        if super::INDEX.folder_claimed_by_other(&root.to_string_lossy(), &folder, &source_id, video_id) {
+            continue;
+        }
+        if let Ok(dir) = super::layout::resolve_under_root(&root, std::path::Path::new(&folder)) {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
     Ok(())

@@ -20,6 +20,9 @@ pub struct EpisodeRecord {
     pub completed_at: i64,
     /// Opaque key for `/vod?k=`
     pub vod_key: String,
+    /// 落盘时的下载根目录；为空表示旧记录（首次更换下载目录时会补记），按当前根目录解析。
+    #[serde(default)]
+    pub root: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +34,9 @@ pub struct SeriesRecord {
     pub folder: String,
     pub cover_url: Option<String>,
     pub has_poster: bool,
+    /// 同 `EpisodeRecord::root`。
+    #[serde(default)]
+    pub root: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -151,15 +157,37 @@ impl DownloadIndex {
             .unwrap_or(false)
     }
 
+    /// 记录自带的下载根目录；为空（旧记录）时退回当前根目录。
+    pub fn effective_root(&self, record_root: &str) -> Result<PathBuf, String> {
+        if record_root.trim().is_empty() {
+            self.root()
+        } else {
+            Ok(PathBuf::from(record_root.trim()))
+        }
+    }
+
+    /// 更换下载根目录。已有记录先补记旧根目录，因此换目录后旧下载仍能按原位置播放、删除；
+    /// 只有之后新下载的文件才落在新目录。
     pub fn set_root(&self, path: Option<PathBuf>) -> Result<String, String> {
+        if let Some(ref p) = path {
+            std::fs::create_dir_all(p).map_err(|e| format!("创建下载目录失败：{e}"))?;
+        }
+        let old_root = self.root_display()?;
         let mut data = self.data.lock().map_err(|_| "下载索引锁失败".to_string())?;
+        for record in data.series.values_mut() {
+            if record.root.trim().is_empty() {
+                record.root = old_root.clone();
+            }
+        }
+        for record in data.episodes.values_mut() {
+            if record.root.trim().is_empty() {
+                record.root = old_root.clone();
+            }
+        }
         data.root = path
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if let Some(ref p) = path {
-            std::fs::create_dir_all(p).map_err(|e| format!("创建下载目录失败：{e}"))?;
-        }
         self.persist_locked(&data)?;
         drop(data);
         self.root_display()
@@ -200,19 +228,26 @@ impl DownloadIndex {
             })
     }
 
-    /// `folder` 是否已被另一部剧（不同 source/video）的记录占用。
-    pub fn folder_claimed_by_other(&self, folder: &str, source_id: &str, video_id: i64) -> bool {
+    /// `root` 下的 `folder` 是否已被另一部剧（不同 source/video）的记录占用。
+    pub fn folder_claimed_by_other(&self, root: &str, folder: &str, source_id: &str, video_id: i64) -> bool {
+        let Ok(current) = self.root_display() else {
+            return true;
+        };
         let Ok(data) = self.data.lock() else {
             return true;
+        };
+        let same_root = |record_root: &str| {
+            let effective = if record_root.trim().is_empty() { current.as_str() } else { record_root.trim() };
+            effective == root.trim()
         };
         let other = |s: &str, v: i64| s != source_id || v != video_id;
         data.series
             .values()
-            .any(|s| s.folder == folder && other(&s.source_id, s.video_id))
+            .any(|s| s.folder == folder && same_root(&s.root) && other(&s.source_id, s.video_id))
             || data
                 .episodes
                 .values()
-                .any(|e| e.folder == folder && other(&e.source_id, e.video_id))
+                .any(|e| e.folder == folder && same_root(&e.root) && other(&e.source_id, e.video_id))
     }
 
     pub fn get_by_vod_key(&self, vod_key: &str) -> Option<EpisodeRecord> {
@@ -313,7 +348,7 @@ impl DownloadIndex {
     }
 
     pub fn resolve_episode_path(&self, record: &EpisodeRecord) -> Result<PathBuf, String> {
-        let root = self.root()?;
+        let root = self.effective_root(&record.root)?;
         let rel = Path::new(&record.folder).join(&record.file_name);
         super::layout::resolve_under_root(&root, &rel)
     }

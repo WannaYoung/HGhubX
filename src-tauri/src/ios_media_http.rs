@@ -1,6 +1,7 @@
 //! iOS AVFoundation cannot fetch WKWebView custom schemes. Give native video a
 //! process-local, capability-protected HTTP endpoint without exposing images or
 //! the business API. The listener exists only after the first player asks for it.
+//! Routes: `/hls`、`/seg`（在线播放）与 `/vod`（仅索引内已下载文件，离线播放）。
 
 use std::io;
 use std::sync::Arc;
@@ -74,6 +75,11 @@ enum Handler {
 impl Handler {
     async fn response(&self, request: &Request, origin: &str) -> Response<Vec<u8>> {
         match self {
+            // `/vod` 只映射索引内已下载文件（见 downloads::serve_vod），播放列表里的分片地址
+            // 改写到本通道的 capability 前缀，AVFoundation 才能直接取到。
+            Self::Media if request.path == "/vod" => {
+                crate::downloads::serve_vod(&request.query, request.range.as_deref(), origin).await
+            }
             Self::Media => crate::media::handle(&request.path, &request.query, origin, request.range.as_deref()).await,
             #[cfg(test)]
             Self::Fixture(calls) => {
@@ -170,7 +176,7 @@ fn parse_request(bytes: &[u8], endpoint: &Endpoint) -> Result<Request, u16> {
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let path = path.strip_prefix(&format!("/{}", endpoint.capability)).ok_or(404_u16)?;
-    if !matches!(path, "/hls" | "/seg") { return Err(404); }
+    if !matches!(path, "/hls" | "/seg" | "/vod") { return Err(404); }
     let range = if method == "GET" && !if_range && ranges.len() == 1 {
         Some(ranges[0].to_owned())
     } else {

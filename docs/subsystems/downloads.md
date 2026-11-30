@@ -12,7 +12,8 @@
 - Rust：[`src-tauri/src/downloads/`](../../src-tauri/src/downloads/)（`queue` / `hls_job` / `remux` / `index` / `layout` / `commands`）
 - 前端：[`src/features/downloads/`](../../src/features/downloads/)
 - 薄挂钩：选集面板下载菜单、播放设置「下载本集」、我的「收藏 / 历史 / 下载」三 tab、设置「本地数据」、`Page` kind `downloads` / `localPlay`
-- 协议：`lib.rs` / `linux_http.rs` 对 `/vod?k=` 走 `downloads::serve_vod`
+- 协议：`lib.rs` / `linux_http.rs` / `ios_media_http.rs` 对 `/vod?k=` 走 `downloads::serve_vod`；iOS 的 AVFoundation 读不了 `hg://`，离线播放经 `media_http_origin()` 的 capability loopback（只多放行 `/vod`，仍受 capability、Host、Origin 约束）
+- 前端离线播放页复用 `features/playback/mediaTransport` 的 `connectNativeMedia`（iOS 换成 loopback 基址；其它平台直接用 `LOCAL`），这是 `downloads → playback` 的明确功能复用
 
 ## 目录规范
 
@@ -38,6 +39,11 @@
 NFO 在首集落盘时与封面一并写入（有简介/标签时会刷新）；文件名用清洗后的剧名，与文件夹同名。
 
 索引保存在 `{app_data_dir}/download-index.json`（相对 root 的路径），避免用户挪目录后丢元数据映射。
+
+每条剧/集记录自带落盘时的 `root`。更换下载目录时（`download_set_root` / `download_pick_root` / 「恢复默认」）：
+队列里有排队或进行中的任务则拒绝（「有下载任务进行中…」）；否则先给 `root` 为空的旧记录补记旧根目录，
+再切换。因此换目录后旧下载仍留在原位置，可继续播放与删除，只有之后的新下载写进新目录；
+`/vod` 的越界检查针对记录自己的根目录。同名目录是否被其它剧占用也按根目录区分。
 
 ## 选集下载交互
 

@@ -18,8 +18,8 @@
 |---|---|---|---|---|---|
 | D-01 | 同一部剧被拆成两个文件夹 | `queue.rs` 的 `allocate_folder` | 第 1 集落在 `Show`，之后落在 `Show (id)`；封面与 NFO 各写一份；「删除整剧」只清最后一个目录，残留文件。已用临时测试实测：`ep1 folder="Show" ep2 folder="Show (7)"` | 先查 `INDEX` 中该 `(source, video_id)` 已有的 `folder` 并复用；仅在不同 `video_id` 撞名时才加 `(id)` | 已修复 |
 | D-02 | 切换视频源后，排队任务下载到错误内容 | `queue.rs` 的 `run_one`、`api/mod.rs` 的 `source_call` | `source_call` 走 `invoke_active`，不看 `job.source_id`；切源后旧 `video_id` 被拿去请求新源，却以旧源 key 入索引 | 执行前校验激活源等于 `job.source_id`，不一致则标记失败或暂停；或让调用支持指定源 | 已修复 |
-| D-03 | 直链 MP4 无法下载大文件 | `queue.rs` 非 HLS 分支、`net/edge.rs` 的 `fetch_bytes` | `fetch_bytes` 整体 22 秒死线（单次 11 秒）且整文件进内存；超过 22 秒即失败 | 改为流式下载，边收边写 `.part` 再 `rename`；补进度与取消 | 已修复（待提交，常驻回归待核实） |
-| D-04 | 本地播放每次读整个文件进内存 | `downloads/mod.rs` 的 `serve_vod`、`LocalPlayerPage.tsx` | `std::fs::read` 读全文件后才套 Range，拖动进度条一次整读一遍；MP4 还会先发 `Range: bytes=0-15` 探测，同样整读 | 用 `seek` + `take` 只读请求区间并返回 `206`；删除前端探测（`isHls` 已可由索引判断） | 已修复（待提交，常驻回归待核实） |
+| D-03 | 直链 MP4 无法下载大文件 | `queue.rs` 非 HLS 分支、`net/edge.rs` 的 `fetch_bytes` | `fetch_bytes` 整体 22 秒死线（单次 11 秒）且整文件进内存；超过 22 秒即失败 | 改为流式下载，边收边写 `.part` 再 `rename`；补进度与取消 | 已修复（常驻回归待核实） |
+| D-04 | 本地播放每次读整个文件进内存 | `downloads/mod.rs` 的 `serve_vod`、`LocalPlayerPage.tsx` | `std::fs::read` 读全文件后才套 Range，拖动进度条一次整读一遍；MP4 还会先发 `Range: bytes=0-15` 探测，同样整读 | 用 `seek` + `take` 只读请求区间并返回 `206`；删除前端探测（`isHls` 已可由索引判断） | 已修复 |
 
 ## P1：高风险（需核实或决策）
 
@@ -27,8 +27,8 @@
 |---|---|---|---|---|---|
 | D-05 | 剧名为 `.` 时可能删掉整个下载根目录 | `layout.rs` 的 `sanitize_title`、`resolve_under_root`，`commands.rs` 的 `download_delete_series` | `.` 被判为合法目录，剧目录即 root；删除整剧会对 root 执行 `remove_dir_all` | `sanitize_title` 去掉首尾 `.` 与空格；拒绝 `.`、`..` 与 Windows 保留名（CON、NUL 等） | 已修复 |
 | D-06 | 队列可能永久卡死 | `queue.rs` 的 `spawn_worker` | `running` 仅在队列取空时复位；`run_one` panic 或锁中毒后保持 `true`，后续入队不再启动 | 用 guard 或 `catch_unwind` 保证退出时复位 `running` 与 `active` | 已修复 |
-| D-07 | iOS 离线播放可能不可用 | `ios_media_http.rs`（只放行 `/hls`、`/seg`） | 按不变量 5，iOS AVFoundation 只走 capability loopback，自定义协议可能播不了；文档却写 iOS 默认目录为 Documents | 真机验证；不可用则为 loopback 增加受限 `/vod` 路由，或文档注明限制 | 待核实 |
-| D-08 | 切换下载目录后旧下载「消失」，且与运行中任务竞态 | `index.rs` 的 `set_root`、`queue.rs` 的 `run_one` | 索引存相对 root 的路径，换 root 后旧文件解析不到、状态变未下载、会重复下载；任务开始读旧 root、完成写入新 root 下的相对路径 | 换 root 前提示或迁移；有活动任务时拒绝换 root | 待办 |
+| D-07 | iOS 离线播放可能不可用 | `ios_media_http.rs`（只放行 `/hls`、`/seg`） | 按不变量 5，iOS AVFoundation 只走 capability loopback，自定义协议可能播不了；文档却写 iOS 默认目录为 Documents | 真机验证；不可用则为 loopback 增加受限 `/vod` 路由，或文档注明限制 | 已修复（loopback 实测，iOS 真机待核实） |
+| D-08 | 切换下载目录后旧下载「消失」，且与运行中任务竞态 | `index.rs` 的 `set_root`、`queue.rs` 的 `run_one` | 索引存相对 root 的路径，换 root 后旧文件解析不到、状态变未下载、会重复下载；任务开始读旧 root、完成写入新 root 下的相对路径 | 换 root 前提示或迁移；有活动任务时拒绝换 root | 已修复（常驻回归待核实） |
 
 ## P2：优化（性能与体验）
 

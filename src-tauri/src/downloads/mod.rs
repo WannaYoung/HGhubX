@@ -23,12 +23,9 @@ pub fn bind(app_data_dir: &Path) {
     INDEX.bind(app_data_dir);
 }
 
-/// Whether `path` is inside the configured download root (for cache_clear safety).
-pub fn is_under_download_root(path: &Path) -> bool {
-    let Ok(root) = INDEX.root() else {
-        return false;
-    };
-    let root_canon = root.canonicalize().unwrap_or(root);
+/// Whether `path` is inside `root` (symlinks resolved), for `/vod` and cache_clear safety.
+pub fn is_under_root(path: &Path, root: &Path) -> bool {
+    let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let path_canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     path_canon.starts_with(&root_canon)
 }
@@ -150,7 +147,11 @@ pub async fn serve_vod(query: &str, range: Option<&str>, origin: &str) -> Respon
     if !path.is_file() {
         return plain(404, "not found");
     }
-    if !is_under_download_root(&path) {
+    // 记录自带落盘时的根目录：更换下载目录后，旧下载仍在原位置可播放。
+    let Ok(record_root) = INDEX.effective_root(&record.root) else {
+        return plain(404, "not found");
+    };
+    if !is_under_root(&path, &record_root) {
         return plain(403, "forbidden");
     }
     let ctype = content_type_for(&path);
@@ -270,4 +271,25 @@ fn read_file_range(path: &Path, start: u64, end: u64) -> std::io::Result<Vec<u8>
     let mut buf = Vec::with_capacity(want.min(VOD_MAX_CHUNK) as usize);
     file.take(want).read_to_end(&mut buf)?;
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vod_range_selection_follows_http_semantics() {
+        const LEN: u64 = 100;
+        assert_eq!(select_range(None, LEN), RangeSel::Full);
+        assert_eq!(select_range(Some("bytes=0-"), LEN), RangeSel::Partial(0, 99));
+        assert_eq!(select_range(Some("bytes=10-19"), LEN), RangeSel::Partial(10, 19));
+        assert_eq!(select_range(Some("bytes=90-999"), LEN), RangeSel::Partial(90, 99));
+        assert_eq!(select_range(Some("bytes=-10"), LEN), RangeSel::Partial(90, 99));
+        assert_eq!(select_range(Some("bytes=-1000"), LEN), RangeSel::Partial(0, 99));
+        assert_eq!(select_range(Some("bytes=100-"), LEN), RangeSel::Unsatisfiable);
+        assert_eq!(select_range(Some("bytes=-0"), LEN), RangeSel::Unsatisfiable);
+        assert_eq!(select_range(Some("bytes=5-2"), LEN), RangeSel::Full);
+        assert_eq!(select_range(Some("bytes=0-1,5-9"), LEN), RangeSel::Full);
+        assert_eq!(select_range(Some("garbage"), LEN), RangeSel::Full);
+    }
 }

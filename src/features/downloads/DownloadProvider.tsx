@@ -48,6 +48,13 @@ type DownloadContextValue = {
 
 const DownloadContext = createContext<DownloadContextValue | null>(null);
 
+/** Tauri `invoke` rejects with the Rust `Err(String)` itself, not an `Error`. */
+function errorText(e: unknown, fallback: string): string {
+  if (typeof e === "string" && e.trim()) return e;
+  if (e instanceof Error && e.message) return e.message;
+  return fallback;
+}
+
 function isActiveStatus(status: DownloadJob["status"]) {
   return status === "queued" || status === "fetching" || status === "remuxing";
 }
@@ -140,7 +147,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
         return [...map.values()];
       });
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("下载失败"), "info");
+      toast(errorText(e, tr("下载失败")), "info");
     }
   }, [preferHevc, sourceId, toast]);
 
@@ -149,7 +156,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       await api.downloadCancel(jobId);
       await refresh();
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("取消失败"), "info");
+      toast(errorText(e, tr("取消失败")), "info");
     }
   }, [refresh, toast]);
 
@@ -158,7 +165,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       await api.downloadCancelSeries(sid, videoId);
       await refresh();
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("取消失败"), "info");
+      toast(errorText(e, tr("取消失败")), "info");
     }
   }, [refresh, toast]);
 
@@ -168,7 +175,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       await refresh();
       toast(tr("已删除本集下载"), "info");
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("删除失败"), "info");
+      toast(errorText(e, tr("删除失败")), "info");
     }
   }, [refresh, toast]);
 
@@ -178,7 +185,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       await refresh();
       toast(tr("已删除整剧下载"), "info");
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("删除失败"), "info");
+      toast(errorText(e, tr("删除失败")), "info");
     }
   }, [refresh, toast]);
 
@@ -188,7 +195,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       setRoot(next);
       toast(tr("已更新下载目录"), "ok");
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("未能选择目录"), "info");
+      toast(errorText(e, tr("未能选择目录")), "info");
     }
   }, [toast]);
 
@@ -200,7 +207,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       await refresh();
       return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("未能设置目录"), "info");
+      toast(errorText(e, tr("未能设置目录")), "info");
       return false;
     }
   }, [refresh, toast]);
@@ -242,7 +249,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
       toast(tr("已恢复默认下载目录"), "ok");
       await refresh();
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("重置失败"), "info");
+      toast(errorText(e, tr("重置失败")), "info");
     }
   }, [refresh, toast]);
 
@@ -250,7 +257,7 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     try {
       await api.downloadOpenRoot();
     } catch (e) {
-      toast(e instanceof Error ? e.message : tr("无法打开下载目录"), "info");
+      toast(errorText(e, tr("无法打开下载目录")), "info");
     }
   }, [toast]);
 

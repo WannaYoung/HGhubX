@@ -3,7 +3,10 @@ import Hls from "hls.js";
 import { Button } from "../../shared/ui/ios/controls";
 import { IBack } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
-import { localVodUrl } from "./downloadPaths";
+import { platform } from "../../shared/api/api";
+import { useStore } from "../../shared/model/store";
+import { connectNativeMedia } from "../playback/mediaTransport";
+import { localVodRoute, localVodUrl } from "./downloadPaths";
 import { useDownloadsOptional } from "./DownloadProvider";
 
 /** Lightweight offline player for completed downloads (scoped `/vod`). */
@@ -22,6 +25,10 @@ export default function LocalPlayerPage({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const downloads = useDownloadsOptional();
+  const { toast } = useStore();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const route = localVodRoute(vodKey);
   const src = localVodUrl(vodKey);
   const record = downloads?.episodes.find(
     (item) => item.vodKey === vodKey || (item.videoId === videoId && item.ep === ep),
@@ -33,7 +40,17 @@ export default function LocalPlayerPage({
     const video = ref.current;
     if (!video) return;
     let hls: Hls | null = null;
+    let stopNative: (() => void) | null = null;
     let cancelled = false;
+
+    const playNative = () => {
+      // iOS AVFoundation cannot read `hg://`; connectNativeMedia swaps in the capability loopback origin there.
+      stopNative = connectNativeMedia(video, { engine: "native", url: src, route }, {
+        isCurrent: () => !cancelled,
+        onReady: () => { void video.play().catch(() => {}); },
+        onError: (message) => toastRef.current(message, "info"),
+      });
+    };
 
     const start = async () => {
       // Indexed file type decides; only probe the playlist magic (a 16-byte range) when the
@@ -48,20 +65,16 @@ export default function LocalPlayerPage({
           useHls = false;
         }
       }
-      if (cancelled || !ref.current) return;
-      if (useHls && Hls.isSupported()) {
+      if (cancelled) return;
+      if (useHls && platform !== "ios" && Hls.isSupported()) {
         hls = new Hls({ enableWorker: true, autoStartLoad: true });
         hls.loadSource(src);
-        hls.attachMedia(ref.current);
+        hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          void ref.current?.play().catch(() => {});
+          void video.play().catch(() => {});
         });
-      } else if (useHls && ref.current.canPlayType("application/vnd.apple.mpegurl")) {
-        ref.current.src = src;
-        void ref.current.play().catch(() => {});
       } else {
-        ref.current.src = src;
-        void ref.current.play().catch(() => {});
+        playNative();
       }
     };
 
@@ -69,12 +82,11 @@ export default function LocalPlayerPage({
     return () => {
       cancelled = true;
       hls?.destroy();
-      if (video) {
-        video.removeAttribute("src");
-        video.load();
-      }
+      stopNative?.();
+      video.removeAttribute("src");
+      video.load();
     };
-  }, [src, isHls, hasRecord]);
+  }, [src, route, isHls, hasRecord]);
 
   return (
     <div className="ios-page absolute inset-0 bg-black flex flex-col">
