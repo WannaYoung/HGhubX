@@ -30,11 +30,12 @@ function notifySourceChanged() {
 
 type OrganizationView = { kind: "groups" } | { kind: "source"; id: string; name: string };
 const SOURCE_ACTION = "min-h-11 text-[13px] font-medium";
+const DEFAULT_SOURCE_URL = "https://cdn.jsdelivr.net/npm/hghg-src@latest/hg.json";
 
 export default function SourceManager({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { toast } = useStore();
   const [state, setState] = useState<SourceStateSnapshot | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(DEFAULT_SOURCE_URL);
   const [busy, setBusy] = useState(false);
   const [actionId, setActionId] = useState("");
   const [error, setError] = useState("");

@@ -53,7 +53,7 @@
 |---|---|---|---|
 | D-21 | 补回归测试 | 现有 `downloads/` 单测只覆盖 layout、nfo、remux 工具函数；队列、索引、`serve_vod` 无覆盖。建议每个 P0/P1 修复配一个红转绿回归，**新增前须先经维护者同意** | 已修复（本轮补 disk/variant/vod_key/queue 持久化等回归） |
 | D-22 | 同步文档 | 修复后更新 `subsystems/downloads.md`（目录规范、状态转换、失败行为、`vod_key`、换 root 行为）并在 `lessons.md` 补行 | 已修复（subsystems/downloads.md 与 lessons.md 已同步） |
-| D-23 | 合并前的非下载项 | `make purity` 因 `DEFAULT_SOURCE_URL` 失败（`SourceOnboarding.tsx`、`SourceManager.tsx`），向 `main` 提 PR 前需处理或接受 CI 报红 | 已修复（合并 `main` 时清空默认源地址，与 `main` 一致） |
+| D-23 | 合并前的非下载项 | `make purity` 因 `DEFAULT_SOURCE_URL` 失败（`SourceOnboarding.tsx`、`SourceManager.tsx`），向 `main` 提 PR 前需处理或接受 CI 报红 | `download` 分支保留输入框默认源地址；合并 `main` 前再处理或接受 CI 报红 |
 
 ## 建议顺序
 
