@@ -39,7 +39,7 @@ function PaginationFeedback({ state }: { state: VideoState }) {
       <Button onClick={() => void state.loadMore()} className="mt-2 px-4 text-primary">{tr("重试")}</Button>
     </div>}
     {state.loading ? <div className="flex justify-center py-3"><Loader label={tr("加载更多作品")} /></div>
-      : !state.err && state.hasMore && state.autoLoadPaused ? <Button onClick={() => void state.loadMore()} className="mt-3 w-full rounded-(--r-ctl) bg-s3">{tr("加载更多")}</Button>
+      : !state.err && state.hasMore && state.autoLoadPaused ? <Button variant="secondary" onClick={() => void state.loadMore()} className="mt-3 w-full text-[13px]">{tr("加载更多")}</Button>
       : !state.err && !state.hasMore && <p className="py-3 text-center text-[12px] text-mut">{tr("— 已展示全部作品 —")}</p>}
     <div ref={state.sentinel} className="h-8" aria-hidden="true" />
   </>;

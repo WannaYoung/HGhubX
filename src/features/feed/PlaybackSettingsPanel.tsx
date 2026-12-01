@@ -39,7 +39,7 @@ export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, 
 
   return <div className="playback-settings-sheet">
     <header className="playback-settings-header">
-      <div><h2>{tr("播放设置")}</h2><p>{tr("不影响当前播放进度")}</p></div>
+      <h2>{tr("播放设置")}</h2>
       <Button aria-label={tr("关闭播放设置")} className="ios-icon-button" onClick={onClose}><IClose size={18} /></Button>
     </header>
     <div className="playback-settings-list">
@@ -85,7 +85,7 @@ export function PlaybackSettingsPanel({ rate, onRate, preferHevc, onPreferHevc, 
           <span className="ios-setting-icon"><IExpand size={16} /></span>
           <div className="flex-1 min-w-0">
             <div className="text-[14px] text-on">{tr("画面尺寸")}</div>
-            <div className="text-[12px] text-mut">{tr("竖屏视频的填充方式")}</div>
+            <div className="text-[12px] text-mut">{tr("竖屏观看横版视频时生效（全屏除外）")}</div>
           </div>
           <SegmentedControl className="playback-setting-size" aria-label={tr("画面尺寸")} activeIndex={portraitFit === "contain" ? 0 : 1}>
             <Button aria-pressed={portraitFit === "contain"} onClick={() => onPortraitFit("contain")}>{tr("适应")}</Button>

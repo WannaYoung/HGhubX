@@ -96,11 +96,13 @@ export default function SettingsPage(){
   const prog=updater.progress;
   const progressText=prog
     ?prog.phase==="connecting"
-      ?`正在连接下载节点${prog.source?` ${prog.source}`:""}（第 ${prog.attempt}/${prog.totalAttempts} 个）…`
+      ?"正在连接下载源…"
       :prog.phase==="verifying"
-        ?"正在进行 SHA-256 完整性校验…"
-        :`正在下载更新包${prog.percent!=null?` ${prog.percent}%`:""}${prog.downloaded?` · ${formatApkSize(prog.downloaded)}${prog.total?` / ${formatApkSize(prog.total)}`:""}`:""}${prog.source?` · 来源 ${prog.source}`:""}`
+        ?"正在验证更新包…"
+        :`正在下载更新包${prog.percent!=null?` ${prog.percent}%`:""}${prog.downloaded?` · ${formatApkSize(prog.downloaded)}${prog.total?` / ${formatApkSize(prog.total)}`:""}`:""}`
     :"";
+  const showUpdateCard=updater.status==="up-to-date"||updater.status==="available"||updater.status==="downloaded"
+    ||updater.status==="downloading"||!!updater.installerMessage||!!updater.error;
   const primaryUpdateLabel=updater.status==="checking"?"正在检查更新…"
     :updater.status==="downloading"?"取消下载"
     :updater.status==="downloaded"?`安装已下载更新${updater.info?.latest?` v${updater.info.latest}`:""}`
@@ -152,12 +154,11 @@ export default function SettingsPage(){
         <div className="tv-pref-card tv-pref-toggle-row" data-tv-region="oled-guard-toggle">
           <div className="tv-pref-toggle-copy">
             <h3>OLED 防烧屏</h3>
-            <p>微移静态控件防残影；暂停或静止 2 分钟进入纯黑暗屏保护（正常播放绝不黑屏）</p>
           </div>
           <button role="switch" aria-checked={playback.oledGuard} data-tv-focus="oled-guard" onClick={()=>{try{setPlaybackPreferences({oledGuard:!playback.oledGuard});}catch(e){setMessage(String(e));}}}>{playback.oledGuard?"开启":"关闭"}</button>
         </div>
       </>}
-      {group==="画面边距"&&<><p>背景和视频始终铺满屏幕。边距只作用于文字与控件。</p>{([['horizontal','左右'],['top','顶部'],['bottom','底部']] as const).map(([key,label])=><div className="tv-setting-row" data-tv-region={`margin-${key}`} key={key}><span>{label} {display[key]}%</span><button data-tv-focus={`margin-${key}-minus`} disabled={display[key]<=0} aria-label={`减少${label}边距`} onClick={()=>{if(!setTvDisplay({...display,[key]:display[key]-1}))setMessage("边距已生效，保存失败，请重试");}}>−</button><button data-tv-focus={`margin-${key}-plus`} disabled={display[key]>=12} aria-label={`增加${label}边距`} onClick={()=>{if(!setTvDisplay({...display,[key]:display[key]+1}))setMessage("边距已生效，保存失败，请重试");}}>＋</button></div>)}<button data-tv-focus="margin-reset" onClick={()=>{if(!setTvDisplay({horizontal:3,top:3,bottom:3}))setMessage("边距已生效，保存失败，请重试");}}>恢复 3% 边距</button><div className="tv-pref-card tv-pref-toggle-row" data-tv-region="system-font-toggle"><div className="tv-pref-toggle-copy"><h3>使用系统字体</h3><p>开启后优先跟随系统默认界面字体，停用内置字体回退链</p></div><button role="switch" aria-checked={systemFont} data-tv-focus="system-font-toggle" onClick={()=>{setMessage(setSystemFont(!systemFont)?"已保存":"字体已生效，保存失败，请重试");}}>{systemFont?"开启":"关闭"}</button></div></>}
+      {group==="画面边距"&&<><p>背景和视频始终铺满屏幕。边距只作用于文字与控件。</p>{([['horizontal','左右'],['top','顶部'],['bottom','底部']] as const).map(([key,label])=><div className="tv-setting-row" data-tv-region={`margin-${key}`} key={key}><span>{label} {display[key]}%</span><button data-tv-focus={`margin-${key}-minus`} disabled={display[key]<=0} aria-label={`减少${label}边距`} onClick={()=>{if(!setTvDisplay({...display,[key]:display[key]-1}))setMessage("边距已生效，保存失败，请重试");}}>−</button><button data-tv-focus={`margin-${key}-plus`} disabled={display[key]>=12} aria-label={`增加${label}边距`} onClick={()=>{if(!setTvDisplay({...display,[key]:display[key]+1}))setMessage("边距已生效，保存失败，请重试");}}>＋</button></div>)}<button data-tv-focus="margin-reset" onClick={()=>{if(!setTvDisplay({horizontal:3,top:3,bottom:3}))setMessage("边距已生效，保存失败，请重试");}}>恢复 3% 边距</button><div className="tv-pref-card tv-pref-toggle-row" data-tv-region="system-font-toggle"><div className="tv-pref-toggle-copy"><h3>使用系统字体</h3><p>开启后使用系统默认界面字体</p></div><button role="switch" aria-checked={systemFont} data-tv-focus="system-font-toggle" onClick={()=>{setMessage(setSystemFont(!systemFont)?"已保存":"字体已生效，保存失败，请重试");}}>{systemFont?"开启":"关闭"}</button></div></>}
       {group==="启动密码"&&<><p>开启后，每次打开软件都需输入 4 位数字 PIN 码后才能进入。</p><div data-tv-region="pin-options" data-tv-columns="1"><button role="switch" aria-checked={pin.enabled} data-tv-focus="pin-toggle" onClick={()=>{setMessage("");setPinModal(pin.enabled?"disable":"setup");}}>启动密码锁：{pin.enabled?"开启":"关闭"}</button>{pin.enabled&&<button data-tv-focus="pin-change" onClick={()=>{setMessage("");setPinModal("change");}}>修改 4 位密码</button>}{pin.enabled&&<button data-tv-focus="pin-lock-now" onClick={()=>lockTvSession()}>立即锁定软件</button>}</div></>}
       {group==="标签屏蔽"&&<><div data-tv-region="tag-switches" data-tv-columns="1"><button role="switch" aria-checked={!preferences.preferences.paused} data-tv-focus="block-paused" onClick={()=>preferences.setPaused(!preferences.preferences.paused)}>内容屏蔽：{preferences.preferences.paused?"关闭":"开启"}</button><button role="switch" aria-checked={preferences.preferences.hideUntagged} disabled={preferences.preferences.paused} data-tv-focus="hide-untagged" onClick={()=>preferences.setHideUntagged(!preferences.preferences.hideUntagged)}>隐藏无标签内容：{preferences.preferences.hideUntagged?"开启":"关闭"}</button></div><p>在作品详情的“更多”中选择标签屏蔽。选择下方标签可以解除。</p><div className="tv-tags" data-tv-region="blocked-tags" data-tv-columns="3">{preferences.preferences.blockedTags.map(tag=><button key={tag} data-tv-focus={`blocked-${tag}`} onClick={()=>preferences.unblockTag(tag)}>解除：{tag}</button>)}</div></>}
       {group==="手机同步"&&<>
@@ -246,9 +247,7 @@ export default function SettingsPage(){
         <button data-tv-focus="clear-cache" disabled={busy} onClick={()=>void run(async()=>{const res=await api.clearCache();resetCachedTvUpdate();await refreshCache();setMessage(res.freedBytes&&res.freedBytes>0?`缓存已清理（释放 ${formatCacheBytes(res.freedBytes)}），片库和偏好已保留`:"缓存已清理，片库和偏好已保留");},"")}>清理缓存</button>
       </>}
       {group==="关于"&&<><div className="tv-about-head" style={{display:"flex",alignItems:"center",gap:12,marginBottom:8}}><Logo size={40}/><h3>HGhubX TV {APP_VERSION}</h3></div>
-        <div className="tv-update-card">
-          {updater.status==="idle"&&<p>支持电视端应用内一键更新（内置加速节点自动回退与 SHA-256 完整性校验）。</p>}
-          {updater.status==="checking"&&<p>正在检查 GitHub Release 新版本…</p>}
+        {showUpdateCard&&<div className="tv-update-card">
           {updater.status==="up-to-date"&&<p>当前已是最新版本（v{updater.info?.latest||APP_VERSION}）。</p>}
           {(updater.status==="available"||updater.status==="downloaded")&&updater.info&&<>
             <p className="tv-update-title">发现新版本 v{updater.info.latest}{apkSize?` · ${apkSize}`:""}{updater.info.asset?.name?`（${updater.info.asset.name}）`:"（暂无适配本机架构的 APK）"}</p>
@@ -260,7 +259,7 @@ export default function SettingsPage(){
           </>}
           {updater.installerMessage&&<p className="tv-update-hint">{updater.installerMessage}</p>}
           {updater.error&&<p className="tv-update-error" role="alert">{updater.error}</p>}
-        </div>
+        </div>}
         <div className="tv-options" data-tv-region="about-actions">
           <button className="tv-update-primary" data-tv-focus="update-action" disabled={updater.status==="checking"} onClick={onPrimaryUpdate}>{primaryUpdateLabel}</button>
           {(updater.status==="available"||updater.status==="downloaded")&&<button data-tv-focus="update-recheck" onClick={()=>void checkTvUpdate(true)}>重新检查</button>}

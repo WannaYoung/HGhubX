@@ -423,6 +423,7 @@ fn extract_maccms_channels(classes: &[Value]) -> Option<SourceCatalogConfig> {
                 kind: Some("video".into()),
                 icon: None,
                 sorts: vec![],
+                preview: None,
             },
             pid,
         ));

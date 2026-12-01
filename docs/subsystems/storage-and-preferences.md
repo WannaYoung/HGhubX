@@ -13,7 +13,7 @@
 ## 事实来源
 
 - 键与迁移：[`src/shared/storage/storage.ts`](../../src/shared/storage/storage.ts) 的 `STORAGE_KEYS`（`app`、`swipeEp`、
-  `theme`、`autoLine`、`locale`、`haptic`、`homePages`、`tagsCache`、`systemFont`）、`LEGACY_KEYS`、`StorageKey`、`readStorage()`；
+  `theme`、`autoLine`、`locale`、`haptic`、`homePages`、`tagsCache`、`systemFont`、`sourceOrganization`）、`LEGACY_KEYS`、`StorageKey`、`readStorage()`；
   系统字体切换见 [`src/shared/ui/systemFont.ts`](../../src/shared/ui/systemFont.ts)（`SYSTEM_FONT_CLASS`、`initSystemFont()`、`setSystemFont()`、`useSystemFont()`）。
 - 界面多语言：[`src/shared/i18n/index.ts`](../../src/shared/i18n/index.ts) 的 `Locale`、`DEFAULT_LOCALE`（`zh-CN`）、
   `LOCALE_OPTIONS`、`tr()`、`N_()`、`initLocale()`、`setLocale()`、`useLocale()`；按需加载词典
@@ -34,6 +34,9 @@
 - 应用偏好：[`src/shared/model/store.tsx`](../../src/shared/model/store.tsx) 的 `Persist`、`DEFAULTS`、
   `normalizeHistory()`、`loadPersist()`、`readThemePreference()`、`LS`、
   `STORAGE_KEYS.theme`/`autoLine`。
+- 视频源整理：[`src/features/settings/sourceOrganization.ts`](../../src/features/settings/sourceOrganization.ts)
+  处理标准版「视频源」面板的本地置顶、个人备注和分组，由
+  [`src/features/settings/SourceManager.tsx`](../../src/features/settings/SourceManager.tsx) 读取和编辑。
 - 会话：[`src-tauri/src/session.rs`](../../src-tauri/src/session.rs) 的 `Session`、
   `SessionStore`、`bind()`、`token()`、`snapshot()`、`stored_origin()`、`rebase_if_trusted()`、
   `rebase_or_clear()`、`reconcile_on_boot()`、
@@ -51,7 +54,7 @@
 
 | 运行期键 | 旧键 | 内容 |
 | --- | --- | --- |
-| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、收藏、关注、观看记录、收藏已知集数基线（`favEpCounts`）、搜索历史、音量、`muteOnStartup`、`swipeEp`、`preferHevc`、`balanceVolume`、`fsIdleSecs`、`startupTab`、`ambientGlow`、`skipIntroSecs`、`skipOutroSecs`、`holdSlowEnabled`、`oledGuard` |
+| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、收藏、关注、观看记录、收藏已知集数基线（`favEpCounts`）、搜索历史、音量、`muteOnStartup`、`swipeEp`、`preferHevc`、`balanceVolume`、`fsIdleSecs`、`idleControlsTransparency`、`startupTab`、`ambientGlow`、`skipIntroSecs`、`skipOutroSecs`、`holdSlowEnabled`（旧版慢放偏好，仅保留兼容）、`oledGuard` |
 | `hghubx_swipe_ep_v2` | `hghub_swipe_ep_v2` | 上下划切集的一次性迁移标记 |
 | `hghubx_theme` | `hghub_theme` | `light`/`dark`/`system` |
 | `hghubx_locale` | — | 界面语言偏好（`zh-CN`/`zh-TW`/`en`，默认 `zh-CN`） |
@@ -60,9 +63,11 @@
 | `hghubx_home_pages_v1` | — | 首页默认流与置顶标签按源记录的已知总页数（供跨页随机采样使用；原值损坏时保留不覆盖） |
 | `hghubx_tags_cache_v1` | — | 全部标签页按 `${sourceId}:${lineEpoch}` 缓存的已过滤非空标签目录（点击刷新强制重探；原值损坏时保留不覆盖） |
 | `hghubx_source_library_v1` | — | 游客态按 `sourceId` 分桶隔离的本地喜欢、收藏、关注与观看历史（`version:1`；首次激活带旧游客数据时单次认领，不向其他源复制） |
+| `hghubx_source_organization_v1` | — | 标准版按 `sourceId` 保存置顶、个人备注和分组归属，以及本机的自定义分组（`version:1`） |
+| `hghubx_source_checks_v1` | — | 标准版按源 ID、版本和安装时间记录最近一次检测时间、结果、耗时及条目数（`version:1`） |
 | `hghubx_auto_line` | `hg.autoLine` | 自动选线开关 |
 | `hghubx_usage_agreement` | — | 使用协议版本与签署时间 |
-| `hghubx_mobile_hold_guide_v1` | — | 移动端首次长按倍速教程已读标记 |
+| `hghubx_mobile_hold_guide_v2` | — | 移动端「播放手势」引导已读标记；更新长按调速说明仍沿用本标记，已读用户不再弹出。旧版 `hghubx_mobile_hold_guide_v1` 原样保留，不作为本版已读 |
 | `hghubx_tv_display_v1` | `hghubx.tv.display.v1` | TV 端缩放、过扫描与减少动效设置 |
 | `hghubx_tv_playback_v1` | `hghubx-tv-playback-v1` | TV 端连播、倍速、编码、跳过片头/片尾（`skipIntroSecs` / `skipOutroSecs`，`0–600` 秒）与 OLED 防烧屏（`oledGuard`）偏好 |
 | `hghubx_tv_pin_v1` | — | TV 端 4 位启动解锁 PIN 码开关与盐值摘要（不存明文密码） |
@@ -86,7 +91,10 @@
    观看记录。`swipeEp` 有一个一次性迁移：旧配置的 `false` 是旧默认，不视为用户显式关闭；
    迁移标记写入 `STORAGE_KEYS.swipeEp` 后才不再改用户后来选择的 `false`。`startupTab`
    只接受 `home`/`search`/`category`/`profile`，缺失或非法回退 `home`；启动时以它初始化
-   当前标签页，修改后下次启动生效（#180-1）。
+   当前标签页，修改后下次启动生效（#180-1）。「设置 → 通用 → 启动时打开的页面」只显示标题
+   与视频源支持的页面选项（「首页／搜索／分类／我的」），不另加副标题。
+   `fsIdleSecs` 继续沿用原键，应用于全屏与非全屏播放控件；
+   `idleControlsTransparency` 保存淡化阶段的整数透明百分比（10–90，默认 60），旧记录缺字段时取默认。
 3. 主题偏好单独存 `STORAGE_KEYS.theme`（`light`/`dark`/`system`）。启动时先应用已保存主题，
    再根据 `prefers-color-scheme` 解析 `system`；解析结果不覆盖偏好本身。写主题失败只忽略，
    不阻塞界面。界面语言单独存 `STORAGE_KEYS.locale`（`zh-CN`/`zh-TW`/`en`），未保存或词典加载失败时
@@ -119,6 +127,15 @@
 - 旧键 → 新键：读取旧值 → 写新键 → 回读一致 → 删除旧键；写/回读失败 → 保留旧键，继续返回旧值。
 - 偏好：读取 → normalize → 内存快照 + revision；编辑 → 写 localStorage → 成功则更新快照；
   失败则仍更新快照并设置 `storageError`；storage 事件只接受本键或 `key=null`。
+- 视频源整理：置顶仅影响列表顺序，同层保留原顺序及「使用中」标记，不改变启用源或线路。
+  搜索同时匹配备注和组名；可以按「已置顶」「未分组」或自定义组筛选。筛选和编辑分组共用应用内单选面板，
+  手机从底部展开，桌面使用对话框。选项标记当前值，返回或取消不会改值。筛选即时生效，编辑分组只更新草稿，
+  点「保存」才写入。每个源最多属于一个组，
+  删除分组只解除归属，不删除源、置顶或备注。置顶、备注和分组在同一源更新、回滚或移除后重新导入时保留，
+  不上传账号，不随视频源推送到 TV。更新读取当前值并在写入成功后更新界面；读写失败保留原数据并提示。
+- 视频源检测：[`useSourceChecks.ts`](../../src/features/settings/useSourceChecks.ts) 在标准版面板打开后读取最近结果，
+  单次或批次结束时保存完成项。源的版本或安装时间改变后不展示旧结果。只保存结果与计数，不保存检测地址、
+  上游原始错误或样本标题，不同步到其他设备；读写失败时保留本次内存结果并提示。
 - 账号：boot/restoreSession → `setUser()` → generation++ → 读取该 `[origin,id]` 的本地桶 →
   后台同步；失败保留旧数据，`sync.error` 展示错误，下一次 focus/online/visible 重试。
   同步收到账号 401 且本机有同账号凭据时，由 `api_login` 刷新客户端并通过

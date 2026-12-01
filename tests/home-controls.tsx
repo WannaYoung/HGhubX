@@ -104,14 +104,15 @@ function Probe() {
       playbackClock={clock} isDesktop={false} active fs idle={fsIdle} rotated={false} vpLandscape={false}
       theater={false} setTheater={() => {}} fullscreen={false} controlsLocked={false}
       paused={false} duration={120} rate={rate} setRate={setRate} effRate={rate}
+      gestureCue={null} lockedRate={0} onUnlockSpeed={() => {}}
       muted={muted} setMuted={setMuted} volume={1} setVolume={() => {}}
       swipeEp={swipeEp} setSwipeEp={setSwipeEp} preferHevc={preferHevc} setPreferHevc={setPreferHevc}
       portraitFit={portraitFit} setPortraitFit={setPortraitFit} playKey="preview"
-      curId={1} curEp={1} index={0} effectiveLength={1} kind="video" meta={meta}
+      curId={1} curEp={1} kind="video" meta={meta}
       likeCount={120} collectCount={36} episodes={meta.episodes} related={[]}
       follows={[]} followPending={false} articleHtml="" panel={null} setPanel={setPanel}
       scrub={null} barPct={null} onBarDown={() => {}} onBarMove={() => {}} onBarUp={() => {}}
-      pickEp={() => {}} go={() => {}} togglePip={async () => {}} lockControls={() => {}}
+      pickEp={() => {}} desktopNext={{ disabled: true, title: "下一部 ↓" }} onNext={() => {}} togglePip={async () => {}} lockControls={() => {}}
       toggleFull={() => {}} exitFs={() => setFsPreview(false)}
       onFollow={async () => {}} openTag={() => {}} openTagMenu={openTagMenu} closePanels={() => {}} pushPage={() => {}} toast={() => {}}
     />}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, isMobile, type ProxyMode, type ProxyProbe, type ProxyState } from "../../shared/api/api";
 import { useStore } from "../../shared/model/store";
-import { IChevR, IClose, ILink } from "../../shared/ui/icons";
+import { IChevR, IClose, IEye, IEyeOff, ILink } from "../../shared/ui/icons";
 import { Button, Input, SegmentedControl } from "../../shared/ui/ios/controls";
 import { Modal, Sheet } from "../../shared/ui/ui";
 import { tr, N_ } from "../../shared/i18n";
@@ -116,7 +116,7 @@ export default function ProxySettings() {
     <div className="shrink-0 flex items-center gap-3 px-4 pt-3 pb-2">
       <span className="ios-setting-icon" aria-hidden="true"><ILink size={16} /></span>
       <h2 className="flex-1 text-[16px] font-bold text-on">{tr("代理访问")}</h2>
-      <Button aria-label={tr("关闭代理设置")} disabled={!!busy} onClick={close} className="min-h-12 min-w-12 flex items-center justify-center"><IClose size={18} /></Button>
+      <Button aria-label={tr("关闭代理设置")} disabled={!!busy} onClick={close} className="ios-icon-button"><IClose size={18} /></Button>
     </div>
     <form className="scroll-y px-4 pb-5 space-y-4" onSubmit={(event) => { event.preventDefault(); void run("save"); }}>
       <p className="text-[13px] text-mut leading-relaxed">{tr("只应用于 HGhubX。测试当前草稿的连通性后，可保存为应用的网络设置。")}</p>
@@ -131,14 +131,18 @@ export default function ProxySettings() {
       </SegmentedControl>
       {mode === "custom" && <div>
         <label htmlFor="proxy-address" className="block text-[14px] text-on mb-2">{tr("代理地址")}</label>
-        <Input id="proxy-address" aria-label={tr("代理地址")} type={visible ? "text" : "password"} value={url}
-          disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
-          placeholder="http://127.0.0.1:7890" aria-invalid={!!error} aria-describedby={`proxy-address-hint${error ? " proxy-form-error" : ""}`}
-          className="w-full min-h-12 min-w-0 text-[14px]" onChange={event => { setUrl(event.target.value); change(); }} />
-        <div className="flex items-start gap-2 mt-1">
-          <p id="proxy-address-hint" className="flex-1 text-[12px] text-mut leading-relaxed pt-2">{tr("支持 HTTP、HTTPS、SOCKS。手机上的 127.0.0.1 指手机自身；使用电脑代理时填写电脑的局域网地址。")}</p>
-          <Button onClick={() => setVisible(value => !value)} aria-pressed={visible} className="min-h-12 shrink-0 px-2 text-[12px] text-primary">{visible ? tr("隐藏地址") : tr("显示地址")}</Button>
+        <div className="relative">
+          <Input id="proxy-address" aria-label={tr("代理地址")} type={visible ? "text" : "password"} value={url}
+            disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
+            placeholder="http://127.0.0.1:7890" aria-invalid={!!error} aria-describedby={`proxy-address-hint${error ? " proxy-form-error" : ""}`}
+            className="w-full min-h-12 min-w-0 text-[14px]" style={{ paddingRight: 56 }}
+            onChange={event => { setUrl(event.target.value); change(); }} />
+          <Button className="ios-icon-button absolute right-1 top-1/2 -translate-y-1/2 text-mut"
+            onClick={() => setVisible(value => !value)} aria-label={visible ? tr("隐藏地址") : tr("显示地址")} aria-pressed={visible}>
+            {visible ? <IEyeOff size={20} /> : <IEye size={20} />}
+          </Button>
         </div>
+        <p id="proxy-address-hint" className="mt-2 text-[12px] text-mut leading-relaxed">{tr("支持 HTTP、HTTPS、SOCKS。手机上的 127.0.0.1 指手机自身；使用电脑代理时填写电脑的局域网地址。")}</p>
       </div>}
       {mode !== "custom" && <p className="text-[13px] text-mut leading-relaxed">{mode === "system" ? tr("沿用系统代理与环境变量；保存过的自定义地址仍会保留。") : tr("直接连接当前线路，忽略系统代理与环境变量；保存过的自定义地址仍会保留。")}</p>}
       {error && <p id="proxy-form-error" role="alert" className="text-[13px] text-danger break-words">{error}</p>}

@@ -50,11 +50,11 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.lang), "zh-CN");
   assert.equal(await page.evaluate(() => localStorage.getItem("hghubx_locale")), null);
 
-  // Open Settings -> Appearance section (open by default on desktop? click trigger if collapsed)
+  // Switch languages within the same General section across reloads.
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("heading", { name: "设置", exact: true }).waitFor();
-  const appearanceBtn = page.locator("#settings-title-外观");
-  if ((await appearanceBtn.getAttribute("aria-expanded")) !== "true") await appearanceBtn.click();
+  const generalBtn = page.locator("#settings-title-general");
+  if ((await generalBtn.getAttribute("aria-expanded")) !== "true") await generalBtn.click();
 
   // 2. Switch to 繁體中文
   await page.getByRole("button", { name: "繁體中文", exact: true }).click();
@@ -68,7 +68,7 @@ try {
   await page.waitForFunction(() => document.documentElement.lang === "zh-Hant");
   await page.getByRole("button", { name: "設定", exact: true }).click();
   await page.getByRole("heading", { name: "設定", exact: true }).waitFor();
-  if ((await appearanceBtn.getAttribute("aria-expanded")) !== "true") await appearanceBtn.click();
+  if ((await generalBtn.getAttribute("aria-expanded")) !== "true") await generalBtn.click();
 
   // 3. Switch to English
   await page.getByRole("button", { name: "English", exact: true }).click();
@@ -82,7 +82,7 @@ try {
   await page.waitForFunction(() => document.documentElement.lang === "en");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-  if ((await appearanceBtn.getAttribute("aria-expanded")) !== "true") await appearanceBtn.click();
+  if ((await generalBtn.getAttribute("aria-expanded")) !== "true") await generalBtn.click();
 
   // 4. Switch back to 简体中文
   await page.getByRole("button", { name: "简体中文", exact: true }).click();

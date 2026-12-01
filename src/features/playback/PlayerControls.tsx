@@ -87,7 +87,7 @@ export default function PlayerControls({
 
   return (
     <div ref={boxRef} className={`desktop-controls ${fullscreen ? "is-fullscreen" : ""} ${visible ? "" : "is-hidden"}`}
-      style={{ right: dockInset, transition: "right .3s cubic-bezier(.2,0,0,1)" }}
+      style={{ right: dockInset }}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={event => {
         // Native button activation must not also toggle Feed's playback shortcut.

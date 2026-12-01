@@ -21,6 +21,12 @@ import { formatPostTime, postCommentCount, postHot } from "./postData";
 import { tr } from "../../shared/i18n";
 
 /* ================= 帖子列表 ================= */
+function showPostCategory(category: PostCategory) {
+  if (!category?.route || typeof category.name !== "string" || !category.name.trim() || category.route === "all") return false;
+  const name = category.name.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+  return name !== "全部" && name !== "ai原创" && name !== "ai原創";
+}
+
 export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean }) {
   const { push, lineEpoch, capabilities } = useStore();
   const { preferences, blockReason } = useContentPreferences();
@@ -36,9 +42,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
     api.postCategories()
       .then((res) => {
         if (!alive) return;
-        const next = Array.isArray(res?.items)
-          ? res.items.filter((c) => c?.route && c?.name && c.route !== "all" && c.name !== "全部")
-          : [];
+        const next = Array.isArray(res?.items) ? res.items.filter(showPostCategory) : [];
         setCategories(next);
         /* Only real feed tabs are exposed; default to the first source category. */
         setSelectedRoute(next[0]?.route ?? "");
@@ -83,13 +87,12 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
           <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0"><IFlame size={18} strokeWidth={1.9} /></span>
           <div className="flex-1 min-w-0">
             <h1 className="text-[17px] font-bold text-on leading-tight">{tr("图文帖子")}</h1>
-            <div role="status" className="text-[12px] text-mut leading-tight mt-0.5">{categoriesLoading || (loading && !items.length) ? tr("加载中…") : tr("已加载 {0} 篇 · {1}/{2} 页", items.length, Math.max(page, 1), Math.max(pages, 1))}</div>
           </div>
           {capabilities.search && (
             <Button onClick={() => setSearching(true)} aria-label={tr("搜索帖子")} className="ios-nav-btn"><ISearch size={18} /></Button>
           )}
         </div>
-        {categories.length > 0 && (
+        {categories.length > 1 && (
           <div className="ios-subpage-inner ios-channel-tabs pb-3 flex flex-wrap items-center gap-1.5">
             {categories.map((cat) => (
               <Button key={cat.route} aria-pressed={selectedRoute === cat.route}
@@ -132,7 +135,7 @@ export function PostsPage({ onBack, wide }: { onBack: () => void; wide: boolean 
             <Button disabled={loading} onClick={() => loadMore()} className="text-primary pressable">{tr("重试")}</Button>
           </div>
         )}
-        {!loading && !err && items.length > 0 && page < pages && autoLoadPaused && <Button onClick={() => loadMore()} className="w-full mt-3">{tr("加载更多")}</Button>}
+        {!loading && !err && items.length > 0 && page < pages && autoLoadPaused && <Button variant="secondary" onClick={() => loadMore()} className="w-full mt-3 text-[13px]">{tr("加载更多")}</Button>}
         {loading && items.length > 0 && <div className="flex justify-center py-2"><Loader className="w-6 h-6 spinner" /></div>}
       </div>
       {searching && capabilities.search && <InplaceSearch kind="post" postLabel={tr("图文帖子")} wide={wide} onClose={() => setSearching(false)} onOpenPost={(p) => push({ kind: "post", id: p.id })} />}

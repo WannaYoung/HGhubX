@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tr } from "../i18n";
 
-const DEFAULT_HUD_FADE_MS = 15_000;
 const DEFAULT_DIM_MS = 180_000;
 const PIXEL_SHIFT_MS = 60_000;
 const HINT_DRIFT_MS = 30_000;
@@ -34,7 +33,6 @@ function prefersReducedMotion(): boolean {
 function clearRootOledState() {
   const root = document.documentElement;
   delete root.dataset.oledGuard;
-  delete root.dataset.oledHudDim;
   root.style.removeProperty("--oled-shift-x");
   root.style.removeProperty("--oled-shift-y");
 }
@@ -43,15 +41,12 @@ type Props = {
   enabled: boolean;
   /** Idle duration before black-curtain protection activates (ONLY when no video is playing). */
   dimAfterMs?: number;
-  /** Idle duration before static playback HUD dims to ~38% opacity while video is actively playing. */
-  hudFadeAfterMs?: number;
   edition?: "standard" | "tv";
 };
 
 export default function OledBurnInGuard({
   enabled,
   dimAfterMs = DEFAULT_DIM_MS,
-  hudFadeAfterMs = DEFAULT_HUD_FADE_MS,
   edition = "standard",
 }: Props) {
   const [dimmed, setDimmed] = useState(false);
@@ -59,32 +54,20 @@ export default function OledBurnInGuard({
   const dimmedRef = useRef(false);
   dimmedRef.current = dimmed;
 
-  const hudTimerRef = useRef<number | undefined>(undefined);
   const dimTimerRef = useRef<number | undefined>(undefined);
   const lastMoveRef = useRef(0);
 
   const clearTimers = useCallback(() => {
-    window.clearTimeout(hudTimerRef.current);
     window.clearTimeout(dimTimerRef.current);
-    hudTimerRef.current = undefined;
     dimTimerRef.current = undefined;
   }, []);
 
   const reschedule = useCallback(() => {
     clearTimers();
-    const root = document.documentElement;
-    delete root.dataset.oledHudDim;
     if (!enabled || document.hidden) return;
 
     if (hasActiveVideoPlayback()) {
       if (dimmedRef.current) setDimmed(false);
-      if (hudFadeAfterMs > 0) {
-        hudTimerRef.current = window.setTimeout(() => {
-          if (!document.hidden && hasActiveVideoPlayback() && !document.querySelector('[role="dialog"]')) {
-            document.documentElement.dataset.oledHudDim = "true";
-          }
-        }, hudFadeAfterMs);
-      }
       return;
     }
 
@@ -95,7 +78,7 @@ export default function OledBurnInGuard({
         }
       }, dimAfterMs);
     }
-  }, [clearTimers, dimAfterMs, enabled, hudFadeAfterMs]);
+  }, [clearTimers, dimAfterMs, enabled]);
 
   const wakeFromDim = useCallback(() => {
     dimmedRef.current = false;
@@ -144,7 +127,6 @@ export default function OledBurnInGuard({
     const onVisibility = () => {
       if (document.hidden) {
         clearTimers();
-        delete root.dataset.oledHudDim;
       } else {
         reschedule();
       }

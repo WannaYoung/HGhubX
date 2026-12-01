@@ -43,7 +43,10 @@ export default function VideoDetailsPanel({ meta, videoId, episodeCount, related
       </div>
 
       <section className="video-details-section" aria-label={tr("标签导航")}>
-        <div className="video-details-section-heading"><h3>{tr("标签 · 点击查看同类{0}", onBlockTag ? tr(" · 长按屏蔽") : "")}</h3></div>
+        <div className="video-details-section-heading">
+          <h3>{tr("标签")}</h3>
+          {meta.tags.length > 0 && <span>{onBlockTag ? tr("点按查看同类 · 长按屏蔽") : tr("点按查看同类")}</span>}
+        </div>
         <ContentTags tags={meta.tags} onOpen={onTag} onBlock={onBlockTag} />
       </section>
 

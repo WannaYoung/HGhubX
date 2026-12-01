@@ -95,11 +95,18 @@
   页面失活或换源不会提交旧目标。移动端画面横拖（`scrub`）与底栏直拖（`barPct`）统一在底部进度条上
   加粗高亮预览并展示「目标时间 / 总时长」胶囊，不在屏幕中央叠加进度条；全屏闲置隐藏期间横拖画面会
   在底部自动唤起进度条。
+- 移动端「画面尺寸」的「适应／铺满」仅在非全屏、竖屏观看横版视频时生效，设置项说明按这个条件展示。
 - 移动端首页普通视频播放的底部「选集」「静音」「上下划切集」「全屏」使用低不透明度底色与轻微背景模糊，
   以减少对画面的遮盖；文字和图标保持原有颜色与可点击范围。此样式不应用到清屏、全屏控制条或其他页面。
-- 控件闲置隐藏（`src/features/feed/fsIdle.ts`）：桌面 2.8s（键盘聚焦控件时不隐藏）；
-  移动沉浸全屏按设置 `fsIdleSecs`（`hghubx_app_v1` 内，0/3/5/10 秒，默认 3，0=不自动隐藏），
-  单击画面切换显隐、双击仍是暂停/播放；暂停时屏幕中心显示播放图标，同时在同一 `playback-hint` toast 槽展示「第 X 集 / Y」，卡片随暂停图标同步显示，恢复播放、退出全屏、拖动预览、屏幕锁定或播放出错时同步收起；该卡片使用无 TTL 的 sticky 提示，不会在 2.2 秒后自行消失。桌面与内嵌全屏统一经
+- 标准版 Feed 播放控件闲置淡化与隐藏（[`fsIdle.ts`](../../src/features/feed/fsIdle.ts)）：全屏、非全屏
+  共用「设置 → 播放 → 闲置时自动隐藏控件」。无操作达到 `fsIdleSecs`（关／3／5／10 秒，默认 3 秒）
+  后先按设定淡化控件（10%–90%，默认 60%），再过 3 秒完全隐藏，视频亮度不变。
+  「淡化透明度」滑杆和延时选项放在同一设置项内；延时为「关」时不显示滑杆。
+  仅移动端首页播放时，[应用底栏](../../src/app/App.tsx)共用这个阶段和透明度；隐藏时不能误点，轻点画面一同恢复，
+  不改变底部留白，其他页面、桌面和 TV 的导航不参与。操作首页底栏重新计时，键盘聚焦或正在拖动时保留可见。
+  暂停、缓冲、进度拖动、长按、弹层、锁定或页面失活暂停计时；桌面键盘聚焦时不隐藏。
+  桌面鼠标活动、键盘聚焦或移动端轻触恢复控件；隐藏后首次点击画面只恢复，手动清屏与正常双击播放控制独立。
+  暂停时屏幕中心显示播放图标，同时在同一 `playback-hint` toast 槽展示「第 X 集 / Y」，卡片随暂停图标同步显示，恢复播放、退出全屏、拖动预览、屏幕锁定或播放出错时同步收起；该卡片使用无 TTL 的 sticky 提示，不会在 2.2 秒后自行消失。桌面与内嵌全屏统一经
   `src/shared/lib/fullscreen.ts` 兼容标准与 `webkit` 前缀 Fullscreen API，不支持或被拒绝时
   回退至应用内全屏并同步 Tauri 窗口全屏；Windows 桌面端 Tauri 宿主（`preferTauriWindowFullscreen`）
   直接使用应用内全屏 + Tauri 原生窗口全屏（`html[data-desktop-fs="true"]`）并清除全屏态的
@@ -112,22 +119,37 @@
   `scrollTop` 并清掉待定滚动切换，全屏期间 `Feed` 隐藏非当前 `<section>` 并锁死纵向滚动、
   `onScroll` 与重锚 effect 都认 `fs || fullscreen`，避免容器高度变化或 `scrollTop = 0`
   落到空白首屏或切到别的剧（#180、#270）。移动端 Feed 底部信息容器保持 `pointer-events: none`
-  （仅对详情按钮与进度条显式开启命中），避免跨宽布局盒遮挡右侧操作栏（如「全屏」）与画面手势。CSS 旋转舞台（`.fs-landscape`）上
-  的分区判定/横拖定位/上下划切集/长按换挡都先经 `getHoldPoint` 把屏幕坐标换算回
-  播放器坐标（rotate(90deg)：播放器 x=屏幕 dy、y=屏幕 -dx）。长按触发延迟 260ms，默认（`holdSlowEnabled=false`）
-  全屏任意位置长按均起手 `2×` 加速并沿 `HOLD_FAST_STEPS = [1.5, 2, 3, 4, 6]`（每 52px 换一档）左右滑调速；
-  移动端「设置 → 播放 → 长按左半屏减速」（`holdSlowEnabled`，默认关闭）开启后恢复左右半屏切分：左半屏起手 `0.5×` 减速、
-  右半屏（`x >= w * 0.5`）起手 `2×` 加速，共享连续滑轨 `HOLD_SPEED_STEPS = [0.5, 0.75, 1.5, 2, 3, 4, 6]`
-  （去掉 `1×` 停顿档，跨中线 `±12px` 迟滞带无感切区）。长按期间顶部显示无 `backdrop-filter` 的只读倍速胶囊指示当前倍速与当前档位轨道
-  （开启减速时慢放/加速两态平滑过渡色标与箭头方向）。长按调速只临时改变倍速，松手恢复原速度；不提供拖动到顶部胶囊
-  的持久锁定，持久倍速统一通过全屏倍速按钮或「更多」里的倍速选项设置。全屏 overlay 的 touch-action
-  固定为 none，避免原生 pan-y 把视觉横滑取消掉。移动端/平板横屏全屏仅在播放页活跃期间由竖屏真实旋转至横屏时自动触发（横屏旋回竖屏自动退出；过滤输入法导致的纯高度收缩）；横屏冷启动、从其他页面切回首页或点开视频时仅同步视口方向基线而不默认进全屏，退出全屏时也仅在进入时曾主动旋转竖屏的情况下才恢复竖屏方向（`useFeedViewport.ts` / `useFsOrientation.ts`）。`useFeedViewport` 在横竖屏旋转、进出全屏与 `ResizeObserver` 监听到容器高度变化时，通过同步 `fsRef`、滚动抑制窗口与按 `idxRef.current * clientHeight`（全屏为 `0`）立即重锚 `scrollTop`，绝不在旋转回调中用 `scrollTop / clientHeight` 反算 `index`，防止非首条视频自动或手动切横屏时跳到其他视频（#337）。首次播放的长按倍速引导层（`MobileHoldGuide`）通过 `max-width: none` 全幅铺满宽屏/平板视口，仅在高度 `<= 520px` 时启用紧凑横排底部布局。
+  （仅对详情按钮与进度条显式开启命中），避免跨宽布局盒遮挡右侧操作栏（如「全屏」）与画面手势。
+- 移动端 Feed 的双击手势按可见画面分三区：左右各占 30%，中间占 40%。同区双击左／右各后退／前进 10 秒，
+  不跨集；双击中间切换播放和暂停。正在播放时，按住画面空白处 280 毫秒进入临时倍速，默认 2 倍
+  （原速为 2 倍则从 2.5 倍起步）。不松手向右滑加档、向左滑减档，提供 1.5／2／2.5／3 倍四档。
+  每档按播放器坐标的横向位移 28 CSS 像素计算；横向为主的斜滑也可换档。反向滑动超过防抖阈值后，
+  从转向点重新计算换档位移，不必先退回上一次换档位置。不设慢放或长按回退区域。
+  锁定区固定为可见播放面顶部 36% 的全宽区域，以上下方向相对播放器为准，不随手指移动。
+  长按生效后，从区外向上滑入即进入待锁定状态并固定当前倍速，不另设上滑距离门槛；若在区内起手，
+  须主动向上移约 8 CSS 像素，原地长按松手不锁定。待锁时松手点仍在区内才锁定；滑出解除待锁并恢复调速，
+  区外松手恢复原速。临时倍速与待锁定状态使用同一个半透明胶囊显示，不增加背景遮罩或模糊；
+  它始终位于播放画面的上方中央、现有顶部控件下方，竖屏、系统横屏和 CSS 旋转回退使用一致的画面相对位置，
+  安全区随播放器方向换算。锁定区仍按画面范围命中，无需对准提示胶囊。
+  锁定后胶囊保留在同一位置，可点击范围宽、高均不少于 44 CSS 像素。
+  点击锁定倍速胶囊、另选倍速、切换条目或离开播放器会解除锁定。移动播放画面从手指按下起使用
+  `touch-action: none`，不让原生滚动接管正在调速的触摸；长按一旦生效，同一指触的纵向移动只用于倍速锁定。
+  未进入长按时，横向拖进度和双指缩放不变；普通纵划在松手时按原规则切集或平滑切到相邻视频。
+  CSS 旋转舞台（`.fs-landscape`）上的分区和滑动判定统一经 `getHoldPoint` 换算到播放器坐标
+  （rotate(90deg)：播放器 x=屏幕 dy、y=屏幕 -dx），真实横屏直接使用播放器坐标；转屏取消未完成的手势。
+  首次播放时显示一次「播放手势」引导。
+- 移动端/平板横屏全屏仅在播放页活跃期间由竖屏真实旋转至横屏时自动触发（横屏旋回竖屏自动退出；过滤输入法导致的纯高度收缩）；横屏冷启动、从其他页面切回首页或点开视频时仅同步视口方向基线而不默认进全屏，退出全屏时也仅在进入时曾主动旋转竖屏的情况下才恢复竖屏方向（`useFeedViewport.ts` / `useFsOrientation.ts`）。`useFeedViewport` 在横竖屏旋转、进出全屏与 `ResizeObserver` 监听到容器高度变化时，通过同步 `fsRef`、滚动抑制窗口与按 `idxRef.current * clientHeight`（全屏为 `0`）立即重锚 `scrollTop`，绝不在旋转回调中用 `scrollTop / clientHeight` 反算 `index`，防止非首条视频自动或手动切横屏时跳到其他视频（#337）。
+- 手动点「全屏」与系统旋转都以已经激活的剧集为锚点，不提交旋转、回弹或尚未落定的列表滑动
+  （#350、#337）。进出移动沉浸全屏与桌面窗口全屏都会取消待定切剧；Windows 仍走原生窗口全屏，
+  只展示当前条目（#270）。全屏以外，几何和目标条目都稳定的列表滑动仍可切剧。
 - 媒体错误：hls fatal 与原生 `mediaErrorMessage` 均经 `formatErrorWithCode` 输出统一媒体代号
   （`MEDIA_NET`/`MEDIA_DECODE`/`MEDIA_UNSUPPORTED`/`MEDIA_ERR`），诊断细节写入 `window.__hlsErr` 与日志；
   手动重试走同一个 `useProxyPlaybackRecovery` 路径。
 - 移动端「平衡音量」（`balanceVolume.ts`，`hghubx_app_v1.balanceVolume`，默认 `false`）：仅在支持 MSE + Web Audio 的移动端环境展示入口并启用；首次显式手势解锁 `AudioContext` 后挂接输入侧原始 RMS 分析、扣除 `video.volume` 偏移的慢速 AGC 与峰值限幅器；跨源无 CORS / 原生非 `blob:` 源不挂接 `MediaElementAudioSourceNode`（标记 `unsupported`），页面失活或暂停时停止采样定时器并在无在播元素时挂起 `AudioContext`。
 - 自定义「跳过片头 / 跳过片尾」（仅在设置页 [`SkipIntroOutroSetting.tsx`](../../src/features/settings/SkipIntroOutroSetting.tsx) 与 TV 端 [`src/tv/SettingsPage.tsx`](../../src/tv/SettingsPage.tsx) 调整，分别持久化于 `hghubx_app_v1` 与 `hghubx_tv_playback_v1` 的 `skipIntroSecs` / `skipOutroSecs`，范围 `0–600` 秒、默认 `0`）：标准版 `Feed` 通过 `VideoSurface` 的 `skipTiming`（单集/末集 `"intro"`，有下一集 `"both"`）驱动，TV 端由 [`src/tv/PlayerPage.tsx`](../../src/tv/PlayerPage.tsx) 驱动；历史续播、代理/切页恢复或用户手动拖动优先于自动跳过，且仅在总时长至少比跳过区间多 15 秒时触发；无下一集时片尾跳过不提前中断播放（TV 端片尾跳过还需同时开启「作品内自动续集」`autoplayNext`）；到达片尾窗口时先展示 5 秒可取消倒计时提示（支持「取消」或「立即下一集」，TV 端按返回键也可直接取消；暂停、拖动或失活时自动取消倒计时），取消后本集不再重复触发。
-- 「OLED 防烧屏」（[`OledBurnInGuard.tsx`](../../src/shared/ui/OledBurnInGuard.tsx)，默认关闭，标准版存于 `hghubx_app_v1.oledGuard`、TV 端存于 `hghubx_tv_playback_v1.oledGuard`）：开启后提供三层防护——① 标准版正常播放视频且 15 秒无操作自动将非全屏静态 HUD/底栏降亮至约 38% 不透明度（任意交互立刻恢复）；② 每 60 秒对静态导航/操作栏做 `±2px` CSS `translate` 微像素位移（不作用于 `<video>` 本体，尊重 `prefers-reduced-motion`）；③ 仅在无活跃在播 `<video>`（暂停/播完或静止页）持续无操作 3 分钟（TV 端 2 分钟）时渐入纯黑暗屏遮罩与低亮度漂移唤醒提示，正常播放期间绝不黑屏，轻触或按任意键即刻唤醒并消费本次输入。
+- 「OLED 防烧屏」（[`OledBurnInGuard.tsx`](../../src/shared/ui/OledBurnInGuard.tsx)，默认关闭）：保留静态
+  界面位移与待机暗屏；暂停／静止时，标准版在无操作 3 分钟后、TV 版在 2 分钟后开启暗屏遮罩。
+  播放控件只由上述闲置设置淡化与隐藏，不再受防烧屏的播放淡化计时影响。TV 版播放控件沿用原规则。
 
 ## 约束与失败行为
 
@@ -151,6 +173,7 @@
 ```sh
 pnpm build
 pnpm test:playback --scenarios seek,legacy,lifecycle,gesture,proxy,portrait-fit,ios-native,recovery,review,tv
+pnpm test:playback --scenarios fullscreen-identity
 node scripts/test-ios-native-media.mjs
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 ```
@@ -158,6 +181,11 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 `pnpm test:playback` 使用本地 HLS fixture，需要 FFmpeg 和 Chromium；它不能替代
 iOS WKWebView、Android WebView、Linux GStreamer 的实机矩阵。`test:ios-native-media`
 检查前端传输契约，不证明真机 AVFoundation 已通过。上述命令是验证入口，不代表本轮已经运行。
+现有 [`gesture` 场景](../../scripts/test-playback.mjs) 通过 Chromium 触摸输入检查上滑进入锁定区时不误切剧、
+横向为主的斜滑加档、反向降档，以及区外松手恢复原倍速。
+`fullscreen-identity` 属于标准版 CI 核心分片：从第 2 条视频验证手动全屏前的过时滚动偏移、
+CSS 横屏到系统横屏、自动旋转回合和退出时的列表重锚；Windows 分支验证窗口全屏调用、
+活动条目的可见性与全屏合成样式，不验证 WebView2 硬件叠加层。
 `tv` 场景入口是 `scripts/test-tv-remote.mjs`（mock Tauri IPC、真实 TV bootstrap）。视口 resize 后
 必须等焦点提交并断言 `activeElement` 命中目标控件（未命中重试一次），再读焦点派生样式；
 不得在与 resize 同一次 evaluate 里同步断言 `:focus` 样式。

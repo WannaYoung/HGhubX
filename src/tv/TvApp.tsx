@@ -132,9 +132,6 @@ export default function TvApp(){
             <h1 className="tv-connect-hero-head">导入视频源</h1>
             <TvLanPushPanel onImported={refreshSourceState} />
             <div className="tv-demo-entry" data-tv-region="source-demo" data-tv-columns="1">
-              <div className="tv-demo-entry-copy">
-                <strong>试用离线示例源</strong>
-              </div>
               <button data-tv-focus="source-try-demo" disabled={demoBusy} onClick={()=>void tryDemoOffline()}>
                 {demoBusy?"载入中…":"试用离线示例源"}
               </button>
@@ -158,6 +155,6 @@ export default function TvApp(){
         <button data-tv-focus="dl-go" disabled={deepBusy} onClick={()=>{setDeepBusy(true);setDeepErr("");void api.sourceImport(deepLink,true).then(()=>{window.dispatchEvent(new Event("hg:line-changed"));window.dispatchEvent(new Event("hg:source-changed"));clearDeepLink();}).catch(e=>setDeepErr(formatSourceImportError(e).message)).finally(()=>setDeepBusy(false));}}>{deepBusy?"导入中…":"导入"}</button>
       </div>
     </TvModal>}
-    <OledBurnInGuard enabled={playback.oledGuard} edition="tv" dimAfterMs={120_000} hudFadeAfterMs={0} />
+    <OledBurnInGuard enabled={playback.oledGuard} edition="tv" dimAfterMs={120_000} />
   </div>;
 }

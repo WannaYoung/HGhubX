@@ -41,49 +41,53 @@ function SkipSecondsRow({
   };
 
   return (
-    <div className="ios-settings-row flex-wrap">
-      <span className="ios-setting-icon"><IClock size={16} /></span>
-      <div className="flex-1 min-w-0">
+    <div className="ios-settings-row ios-skip-seconds-row">
+      <span className="ios-setting-icon" aria-hidden="true"><IClock size={16} /></span>
+      <div className="min-w-0">
         <div className="text-[14px] text-on">{title}</div>
         <div className="text-[12px] text-mut">{subtitle}</div>
       </div>
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="ios-skip-seconds-editor">
         <Button
+          variant="secondary"
           type="button"
           aria-label={decreaseLabel}
           disabled={value <= 0}
           onClick={() => onChange(clamp(value - 5))}
-          className="h-8 w-8 rounded-(--r-sm) bg-s3 text-[13px] font-semibold text-on pressable disabled:opacity-40"
+          className="ios-skip-seconds-step"
         >
           -5
         </Button>
-        <Input
-          type="text"
-          inputMode="numeric"
-          aria-label={title}
-          value={draft}
-          onChange={(e) => {
-            const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 3);
-            setDraft(digits);
-            if (digits) onChange(clamp(Number(digits)));
-          }}
-          onBlur={() => commit(draft)}
-          onKeyDown={(e) => { if (e.key === "Enter") commit(draft); }}
-          className="skip-secs-input w-14 h-8 px-2 rounded-(--r-sm) bg-s3 text-center text-[13px] font-mono text-on tabular-nums"
-        />
-        <span className="text-[12px] text-mut">{tr("秒")}</span>
+        <div className="ios-skip-seconds-entry">
+          <Input
+            type="text"
+            inputMode="numeric"
+            aria-label={title}
+            value={draft}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 3);
+              setDraft(digits);
+              if (digits) onChange(clamp(Number(digits)));
+            }}
+            onBlur={() => commit(draft)}
+            onKeyDown={(e) => { if (e.key === "Enter") commit(draft); }}
+            className="skip-secs-input"
+          />
+          <span className="ios-skip-seconds-unit">{tr("秒")}</span>
+        </div>
         <Button
+          variant="secondary"
           type="button"
           aria-label={increaseLabel}
           disabled={value >= 600}
           onClick={() => onChange(clamp(value + 5))}
-          className="h-8 w-8 rounded-(--r-sm) bg-s3 text-[13px] font-semibold text-on pressable disabled:opacity-40"
+          className="ios-skip-seconds-step"
         >
           +5
         </Button>
       </div>
       <SegmentedControl
-        className="w-full"
+        className="ios-skip-seconds-presets"
         aria-label={tr("{0}预设", title)}
         activeIndex={PRESETS.indexOf(value as typeof PRESETS[number])}
       >

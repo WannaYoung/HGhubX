@@ -155,6 +155,23 @@ fn has_multiple_default_sorts(sorts: &[CatalogSort]) -> bool {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogPreview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_cate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogChannel {
     pub id: String,
     pub label: String,
@@ -164,6 +181,8 @@ pub struct CatalogChannel {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sorts: Vec<CatalogSort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<CatalogPreview>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -439,6 +458,27 @@ pub fn validate_package(pkg: &SourcePackage) -> Result<(), String> {
                 || has_multiple_default_sorts(&ch.sorts)
             {
                 return Err("catalog.channels.sorts 条目无效".into());
+            }
+            if let Some(preview) = &ch.preview {
+                if preview.limit.is_some_and(|limit| !(1..=20).contains(&limit)) {
+                    return Err("catalog.channels.preview.limit 需在 1~20 之间".into());
+                }
+                for (name, value) in [
+                    ("cate", preview.cate.as_deref()),
+                    ("moreLabel", preview.more_label.as_deref()),
+                    ("moreCate", preview.more_cate.as_deref()),
+                    ("moreName", preview.more_name.as_deref()),
+                ] {
+                    if let Some(text) = value {
+                        let text = text.trim();
+                        if text.is_empty() || text.chars().count() > 64 || text.contains('<') || text.contains('>') {
+                            return Err(format!("catalog.channels.preview.{name} 无效"));
+                        }
+                    }
+                }
+                if preview.more_kind.as_deref().is_some_and(|kind| !matches!(kind, "channel" | "ranks")) {
+                    return Err("catalog.channels.preview.moreKind 无效".into());
+                }
             }
         }
     }

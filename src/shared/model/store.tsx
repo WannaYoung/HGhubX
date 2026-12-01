@@ -114,8 +114,9 @@ type Persist = GuestData & {
   preferHevc: boolean;
   /** App-level volume leveling: compress peaks and use slow AGC to level sources. */
   balanceVolume: boolean;
-  /** 移动全屏控件无操作自动隐藏秒数：0=不自动隐藏（#146-3） */
+  /** 播放控件开始淡化的闲置秒数；沿用原全屏设置键，0=关闭。 */
   fsIdleSecs: number;
+  idleControlsTransparency: number;
   /** 启动时打开的页面：默认首页；选非首页可避免开机自动播放污染观看历史（#180-1） */
   startupTab: Tab;
   /** Ambient light around the player, sampled from the current frame. */
@@ -130,7 +131,7 @@ type Persist = GuestData & {
   skipOutroSecs: number;
   /** Mobile long-press left-half slow motion (0.5x); default false = whole-screen fast hold. */
   holdSlowEnabled: boolean;
-  /** OLED burn-in protection: HUD fade during playback, pixel shift on static UI, dim when paused/idle. */
+  /** OLED burn-in protection: pixel shift on static UI and dimming when paused/idle. */
   oledGuard: boolean;
 };
 
@@ -139,12 +140,18 @@ const DEFAULTS: Persist = {
   likes: [], favs: [], history: [], follows: [],
   muted: true, muteOnStartup: true, volume: 0.7, searchHist: [], swipeEp: true, preferHevc: true,
   balanceVolume: false, fsIdleSecs: 3, startupTab: "home", ambientGlow: true, enhanceMode: "off", enhanceStrength: "standard",
+  idleControlsTransparency: 60,
   skipIntroSecs: 0, skipOutroSecs: 0, holdSlowEnabled: false, oledGuard: false,
 };
 
 function clampSkipSecs(raw: unknown): number {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.min(600, Math.round(n)) : 0;
+}
+
+function normalizeIdleControlsTransparency(raw: unknown): number {
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.max(10, Math.min(90, Math.round(raw))) : DEFAULTS.idleControlsTransparency;
 }
 
 function normalizeEnhanceMode(raw: unknown): EnhanceMode | null {
@@ -207,7 +214,8 @@ function loadPersist(): Persist {
     const skipOutroSecs = clampSkipSecs(p.skipOutroSecs);
     const holdSlowEnabled = p.holdSlowEnabled === true;
     const oledGuard = p.oledGuard === true;
-    return { ...p, swipeEp, muteOnStartup, muted: muteOnStartup || p.muted === true, balanceVolume, fsIdleSecs, startupTab, ambientGlow, enhanceMode, enhanceStrength, skipIntroSecs, skipOutroSecs, holdSlowEnabled, oledGuard, history: normalizeHistory(p.history) };
+    const idleControlsTransparency = normalizeIdleControlsTransparency(p.idleControlsTransparency);
+    return { ...p, swipeEp, muteOnStartup, muted: muteOnStartup || p.muted === true, balanceVolume, fsIdleSecs, idleControlsTransparency, startupTab, ambientGlow, enhanceMode, enhanceStrength, skipIntroSecs, skipOutroSecs, holdSlowEnabled, oledGuard, history: normalizeHistory(p.history) };
   } catch {
     return DEFAULTS;
   }
@@ -289,6 +297,7 @@ type Store = {
   preferHevc: boolean; setPreferHevc: (on: boolean) => void;
   balanceVolume: boolean; setBalanceVolume: (on: boolean) => void;
   fsIdleSecs: number; setFsIdleSecs: (s: number) => void;
+  idleControlsTransparency: number; setIdleControlsTransparency: (percent: number) => void;
   startupTab: Tab; setStartupTab: (t: Tab) => void;
   ambientGlow: boolean; setAmbientGlow: (on: boolean) => void;
   enhanceMode: EnhanceMode; setEnhanceMode: (mode: EnhanceMode) => void;
@@ -877,6 +886,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setFsIdleSecs = useCallback((secs: number) => {
     setP((s) => ({ ...s, fsIdleSecs: [0, 3, 5, 10].includes(secs) ? secs : 3 }));
   }, []);
+  const setIdleControlsTransparency = useCallback((percent: number) => {
+    setP((s) => ({ ...s, idleControlsTransparency: normalizeIdleControlsTransparency(percent) }));
+  }, []);
   const setStartupTab = useCallback((t: Tab) => {
     setP((s) => ({ ...s, startupTab: (["home", "search", "category", "profile"] as Tab[]).includes(t) ? t : "home" }));
   }, []);
@@ -926,6 +938,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     preferHevc: p.preferHevc, setPreferHevc,
     balanceVolume: p.balanceVolume, setBalanceVolume,
     fsIdleSecs: p.fsIdleSecs, setFsIdleSecs,
+    idleControlsTransparency: p.idleControlsTransparency, setIdleControlsTransparency,
     startupTab: p.startupTab, setStartupTab,
     ambientGlow: p.ambientGlow, setAmbientGlow,
     enhanceMode: p.enhanceMode, setEnhanceMode,
@@ -945,7 +958,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     get toasts() { return toastList; }, toast, lineEpoch,
     sourceState, sourceStateStatus, activeSource, capabilities, refreshSourceState,
   }), [theme, themePreference, setTheme, tab, setTab, stack, push, openRootPage, pop, user, loginOpen, logout,
-    p, account,
+    p, account, setIdleControlsTransparency,
     setMuted, setMuteOnStartup, setSwipeEp, setPreferHevc, setBalanceVolume, setFsIdleSecs, setStartupTab, setAmbientGlow, setEnhanceMode, setEnhanceStrength, setSkipIntroSecs, setSkipOutroSecs, srTestScale, srTestDetailGain, srTestPortraitContrast, srTestDeblock, srTestGrain, srTestFaceMask, setVolume, addSearch, removeSearch, clearSearchHist, strictSecurity, strictSecurityReady, securityPending, cliRelaxed, setStrictSecurity,
     toast, lineEpoch, sourceState, sourceStateStatus, activeSource, capabilities, refreshSourceState, theater, setTheater, fs, setFs, clean, setClean, locked, setLocked]);
 

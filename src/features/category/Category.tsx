@@ -1,7 +1,7 @@
 import { Button } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, catalogSortDefaultKey, fmt, type CatalogSort } from "../../shared/api/api";
+import { api, catalogSortDefaultKey, fmt, type CatalogPreview, type CatalogSort } from "../../shared/api/api";
 import type { Post, VideoCard } from "../../shared/api/types";
 import { useStore } from "../../shared/model/store";
 import { MediaCard, Masonry, RowCard } from "../../shared/ui/cards";
@@ -91,15 +91,17 @@ function ShelfRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Section heading with a dedicated "all" hit target; the row itself must stay inert for vertical scrolling. */
-function ChannelHeading({ icon, label, onOpenAll }: { icon: ReactNode; label: string; onOpenAll: () => void }) {
+function ChannelHeading({ icon, label, allLabel = tr("全部"), onOpenAll }: {
+  icon: ReactNode; label: string; allLabel?: string; onOpenAll: () => void;
+}) {
   return <div className="flex items-center gap-3 mb-3">
     <span className="w-9 h-9 rounded-[12px] bg-pc text-on-pc flex items-center justify-center shrink-0">{icon}</span>
     <span className="flex-1 min-w-0">
       <span role="heading" aria-level={2} className="block text-[16px] font-bold text-on leading-tight">{label}</span>
     </span>
-    <Button onClick={onOpenAll} aria-label={`${tr("全部")} · ${label}`}
-      className="inline-flex items-center gap-0.5 text-[13px] font-medium leading-none text-mut hover:text-primary transition-colors shrink-0 pressable">
-      <span>{tr("全部")}</span><IChevR size={14} />
+    <Button onClick={onOpenAll} aria-label={`${allLabel} · ${label}`}
+      className="inline-flex items-center gap-0.5 text-[13px] font-medium leading-none text-mut hover:text-primary transition-colors shrink-0 min-w-0 max-w-[45%] pressable">
+      <span className="truncate">{allLabel}</span><IChevR size={14} className="shrink-0" />
     </Button>
   </div>;
 }
@@ -109,24 +111,28 @@ type ResolvedChannel = {
   label: string;
   kind: "video" | "post" | "feed";
   sorts?: readonly CatalogSort[];
+  preview?: CatalogPreview;
   Icon: typeof IFilm;
 };
 
+const DEFAULT_PREVIEW_LIMIT = 8;
+const MAX_PREVIEW_LIMIT = 20;
+const configuredLimit = (channel?: ResolvedChannel) => {
+  const limit = channel?.preview?.limit;
+  return typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= MAX_PREVIEW_LIMIT ? limit : undefined;
+};
+
+type PreviewEntry = { loading: boolean; error?: string; videos?: VideoCard[]; posts?: Post[] };
+type PreviewSnapshot = { scope: string; byChannel: ReadonlyMap<string, PreviewEntry> };
 type SortTab = { key: string; name: string; isDefault: boolean };
 
 /* ================= 分类总览 ================= */
 export default function Category({ wide, active }: { wide: boolean; active: boolean }) {
-  const { push, lineEpoch, activeSource, capabilities } = useStore();
-  const [rows, setRows] = useState<Record<string, VideoCard[]>>({});
-  const [postRows, setPostRows] = useState<Record<string, Post[]>>({});
-  const [loading, setLoading] = useState<Record<string, boolean>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const { push, lineEpoch, accountScope, accountGeneration, activeSource, capabilities } = useStore();
+  const [previews, setPreviews] = useState<PreviewSnapshot>(() => ({ scope: "", byChannel: new Map() }));
   const mounted = useRef(false);
-  const started = useRef(false);
+  const lastLoadedScope = useRef("");
   const pending = useRef(new Set<string>());
-  const lineEpochRef = useRef(lineEpoch);
-  lineEpochRef.current = lineEpoch;
-  const retryKeys = useRef(new Set<string>());
 
   const declaredShortcuts = useMemo(
     () => (capabilities.catalog.categories ? (activeSource?.catalog?.shortcuts ?? []) : []),
@@ -143,6 +149,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
         label: ch.label,
         kind: ch.kind === "post" ? "post" : "video",
         sorts: ch.sorts,
+        preview: ch.preview,
         Icon: resolveCatalogIcon(ch.icon, ch.kind === "post" ? IFlame : idx === 0 ? IFilm : idx === 1 ? ISpark : IAward),
       }));
     }
@@ -153,6 +160,13 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
     return list;
   }, [declaredChannels, capabilities.posts, capabilities.catalog.categories, capabilities.home]);
   const showDefaultPosts = capabilities.posts && !channels.some((c) => c.kind === "post");
+  const channelSignature = useMemo(() => channels.map(ch => [
+    ch.id, ch.kind, ch.preview?.cate?.trim(), configuredLimit(ch), catalogSortDefaultKey(ch.sorts),
+  ]), [channels]);
+  const previewScope = JSON.stringify([accountScope, accountGeneration(), lineEpoch, channelSignature, showDefaultPosts]);
+  const scopeRef = useRef(previewScope);
+  scopeRef.current = previewScope;
+  const previewFor = (key: string) => previews.scope === previewScope ? previews.byChannel.get(key) : undefined;
 
   useEffect(() => {
     mounted.current = true;
@@ -160,71 +174,53 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
   }, []);
 
   const loadPreview = useCallback(async (key: string, ch?: ResolvedChannel): Promise<void> => {
-    if (pending.current.has(key)) return;
-    const requestEpoch = lineEpochRef.current;
-    pending.current.add(key);
-    setLoading(m => ({ ...m, [key]: true }));
-    setErrors(m => ({ ...m, [key]: "" }));
+    const inFlightKey = JSON.stringify([previewScope, key]);
+    if (scopeRef.current !== previewScope || pending.current.has(inFlightKey)) return;
+    const publish = (entry: PreviewEntry) => {
+      if (!mounted.current || scopeRef.current !== previewScope) return;
+      setPreviews(previous => {
+        if (scopeRef.current !== previewScope) return previous;
+        const byChannel = previous.scope === previewScope ? new Map(previous.byChannel) : new Map<string, PreviewEntry>();
+        byChannel.set(key, entry);
+        return { scope: previewScope, byChannel };
+      });
+    };
+    pending.current.add(inFlightKey);
+    publish({ loading: true });
     try {
+      const cap = configuredLimit(ch);
+      const size = cap ?? DEFAULT_PREVIEW_LIMIT;
+      const sort = catalogSortDefaultKey(ch?.sorts) || undefined;
       if (key === "__posts__") {
-        const result = await api.posts(1, 8, "latest");
-        if (requestEpoch !== lineEpochRef.current) { retryKeys.current.add(key); return; }
-        if (mounted.current) setPostRows(m => ({ ...m, [key]: result?.items || [] }));
+        const result = await api.posts(1, DEFAULT_PREVIEW_LIMIT, "latest");
+        publish({ loading: false, posts: result?.items || [] });
       } else if (ch?.kind === "post") {
-        const result = await api.postCategory(ch.id, 1, 8, catalogSortDefaultKey(ch.sorts) || undefined);
-        if (requestEpoch !== lineEpochRef.current) { retryKeys.current.add(key); return; }
-        if (mounted.current) setPostRows(m => ({ ...m, [key]: result?.items || [] }));
+        const result = await api.postCategory(ch.id, 1, size, sort);
+        const items = result?.items || [];
+        publish({ loading: false, posts: cap === undefined ? items : items.slice(0, cap) });
       } else if (ch?.kind === "feed" || key === "__feed__") {
-        const result = await api.feed(1, 8);
-        if (requestEpoch !== lineEpochRef.current) { retryKeys.current.add(key); return; }
-        if (mounted.current) setRows(m => ({ ...m, [key]: result?.items || [] }));
+        const result = await api.feed(1, DEFAULT_PREVIEW_LIMIT);
+        publish({ loading: false, videos: result?.items || [] });
       } else {
-        const result = await api.category(key, 1, 8, catalogSortDefaultKey(ch?.sorts) || undefined);
-        if (requestEpoch !== lineEpochRef.current) { retryKeys.current.add(key); return; }
-        if (mounted.current) setRows(m => ({ ...m, [key]: result?.items || [] }));
+        const result = await api.category(ch?.preview?.cate?.trim() || key, 1, size, sort);
+        const items = result?.items || [];
+        publish({ loading: false, videos: cap === undefined ? items : items.slice(0, cap) });
       }
     } catch (error) {
-      const stale = requestEpoch !== lineEpochRef.current;
-      if (mounted.current && !stale) setErrors(m => ({ ...m, [key]: (error as Error).message || tr("加载失败") }));
-      /* 请求在旧线路上发出、期间线路已切换：等 finally 里用新线路补拉一次 */
-      if (stale) retryKeys.current.add(key);
+      publish({ loading: false, error: (error as Error).message || tr("加载失败") });
     } finally {
-      pending.current.delete(key);
-      if (mounted.current) setLoading(m => ({ ...m, [key]: false }));
-      const retry = retryKeys.current.delete(key);
-      if (retry && mounted.current) void loadPreview(key, ch);
+      pending.current.delete(inFlightKey);
     }
-  }, []);
-
-  const channelSig = useMemo(
-    () => `${channels.map((c) => `${c.id}:${c.kind}`).join("|")}|posts:${showDefaultPosts ? 1 : 0}`,
-    [channels, showDefaultPosts],
-  );
-  const prevSig = useRef("");
+  }, [previewScope]);
 
   useEffect(() => {
-    if (!active) return;
-    if (!started.current || prevSig.current !== channelSig) {
-      started.current = true;
-      prevSig.current = channelSig;
-      channels.forEach((c) => { void loadPreview(c.id, c); });
-      if (showDefaultPosts) void loadPreview("__posts__");
-    }
-  }, [active, channelSig, channels, showDefaultPosts, loadPreview]);
-
-  /* 线路/视频源切换后：已打开过的分类在新线路上重新获取，避免残留旧数据 */
-  const prevEpoch = useRef(lineEpoch);
-  useEffect(() => {
-    if (prevEpoch.current === lineEpoch) return;
-    prevEpoch.current = lineEpoch;
-    if (!started.current) return;
-    setRows({});
-    setPostRows({});
-    setErrors({});
+    if ((!active && !lastLoadedScope.current) || lastLoadedScope.current === previewScope) return;
+    lastLoadedScope.current = previewScope;
     channels.forEach((c) => { void loadPreview(c.id, c); });
     if (showDefaultPosts) void loadPreview("__posts__");
-  }, [lineEpoch, channels, showDefaultPosts, loadPreview]);
+  }, [active, previewScope, channels, showDefaultPosts, loadPreview]);
 
+  const defaultPostPreview = previewFor("__posts__");
   const totalChannels = channels.length + (showDefaultPosts ? 1 : 0);
   const hasShortcuts = declaredShortcuts.length > 0 || capabilities.catalog.topics || capabilities.catalog.tags || capabilities.catalog.authors;
   const [scrolled, setScrolled] = useState(false);
@@ -271,8 +267,9 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
 
         {channels.map((c, ci) => {
           const ChannelIcon = c.Icon;
+          const preview = previewFor(c.id);
           if (c.kind === "post") {
-            const list = postRows[c.id] || [];
+            const list = preview?.posts || [];
             return (
               <section key={c.id} aria-label={c.label} className="mb-6 a-rise" style={{ animationDelay: `${Math.min(ci * 50, 300)}ms` }}>
                 <ChannelHeading icon={<ChannelIcon size={18} strokeWidth={1.9} />} label={c.label}
@@ -282,21 +279,24 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
                     <div key={post.id} className="ios-row-card"><MediaCard title={post.title} cover={post.cover}
                       subtitle={tr("{0} 次浏览", fmt(post.hot))} onOpen={() => push({ kind: "post", id: post.id })} /></div>
                   ))}
-                  {!list.length && <PreviewStatus name={c.label} loading={loading[c.id] !== false} error={errors[c.id]} onRetry={() => void loadPreview(c.id, c)} />}
+                  {!list.length && <PreviewStatus name={c.label} loading={preview?.loading !== false} error={preview?.error} onRetry={() => void loadPreview(c.id, c)} />}
                 </ShelfRow>}</FilteredContent>
               </section>
             );
           }
-          const list = rows[c.id] || [];
+          const list = preview?.videos || [];
           return (
             <section key={c.id} aria-label={c.label} className="mb-6 a-rise" style={{ animationDelay: `${Math.min(ci * 50, 300)}ms` }}>
               <ChannelHeading icon={<ChannelIcon size={18} strokeWidth={1.9} />} label={c.label}
-                onOpenAll={() => push({ kind: "channel", cate: c.id, name: c.label })} />
+                allLabel={c.preview?.moreLabel?.trim() || undefined}
+                onOpenAll={() => c.preview?.moreKind === "ranks" && capabilities.catalog.rankings
+                  ? push({ kind: "ranks" })
+                  : push({ kind: "channel", cate: c.preview?.moreCate?.trim() || c.id, name: c.preview?.moreName?.trim() || c.label })} />
               <FilteredContent items={list} scopeKey={c.id}>{visible => <ShelfRow label={tr("{0}影片预览", c.label)}>
                 {visible.map((v) => (
                   <RowCard key={v.id} v={v} onOpen={() => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: c.label })} />
                 ))}
-                {!list.length && <PreviewStatus name={c.label} loading={loading[c.id] !== false} error={errors[c.id]} onRetry={() => void loadPreview(c.id, c)} />}
+                {!list.length && <PreviewStatus name={c.label} loading={preview?.loading !== false} error={preview?.error} onRetry={() => void loadPreview(c.id, c)} />}
               </ShelfRow>}</FilteredContent>
             </section>
           );
@@ -306,12 +306,12 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
           <section aria-label={tr("图文帖子")} className="mb-5 a-rise">
             <ChannelHeading icon={<IFlame size={18} strokeWidth={1.9} />} label={tr("图文帖子")}
               onOpenAll={() => push({ kind: "posts" })} />
-            <FilteredContent items={postRows.__posts__ || []} scopeKey="posts">{visible => <ShelfRow label={tr("帖子内容预览")}>
+            <FilteredContent items={defaultPostPreview?.posts || []} scopeKey="posts">{visible => <ShelfRow label={tr("帖子内容预览")}>
               {visible.map((post) => (
                 <div key={post.id} className="ios-row-card"><MediaCard title={post.title} cover={post.cover}
                   subtitle={tr("{0} 次浏览", fmt(post.hot))} onOpen={() => push({ kind: "post", id: post.id })} /></div>
               ))}
-              {!(postRows.__posts__ || []).length && <PreviewStatus name={tr("图文帖子")} loading={loading.__posts__ !== false} error={errors.__posts__} onRetry={() => void loadPreview("__posts__")} />}
+              {!defaultPostPreview?.posts?.length && <PreviewStatus name={tr("图文帖子")} loading={defaultPostPreview?.loading !== false} error={defaultPostPreview?.error} onRetry={() => void loadPreview("__posts__")} />}
             </ShelfRow>}</FilteredContent>
           </section>
         )}
@@ -613,7 +613,7 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
         <div ref={sentinel} className="h-10" aria-hidden="true" />
         {loading && visibleItems.length > 0 && <div className="flex justify-center py-3"><Loader className="w-6 h-6 spinner" /></div>}
         {!loading && !err && !replacing && metricSort === "default" && page < pages && autoLoadPaused && (
-          <div className="flex justify-center"><Button onClick={() => { setEmptyStreak(0); void loadMore(); }} className="my-3 px-4 text-primary">{tr("加载更多")}</Button></div>
+          <div className="flex justify-center"><Button variant="secondary" onClick={() => { setEmptyStreak(0); void loadMore(); }} className="my-3 text-[13px]">{tr("加载更多")}</Button></div>
         )}
         {!loading && !replacing && !err && (metricSort === "default" ? page >= pages : metricVisible >= sortedItems.length) && visibleItems.length > 0 && (
           <div className="text-center text-[12px] text-dim py-3">{tr("— 已经到底啦 —")}</div>

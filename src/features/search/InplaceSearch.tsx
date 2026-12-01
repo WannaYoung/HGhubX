@@ -75,7 +75,7 @@ export function InplaceSearch({ kind, postLabel = tr("帖子"), onOpenVideo, onO
       <div className="ios-subpage-header shrink-0" style={{ paddingTop: "var(--sat, 0px)" }}>
         <div className="ios-subpage-bar">
           <Button onClick={onClose} className="ios-nav-btn" aria-label={tr("退出搜索")}><IBack size={20} /></Button>
-          <Form className="flex-1 min-w-0 flex items-center gap-2 h-11 rounded-(--r-ctl) bg-s3 px-3.5 focus-within:bg-s4 transition-colors"
+          <Form className="ios-search-form flex-1 min-w-0 flex items-center gap-2"
             onSubmit={(e) => { e.preventDefault(); submit(q); }}>
             <ISearch size={17} className="text-mut shrink-0" />
             <Input ref={inputRef} data-autofocus aria-label={tr("{0}搜索关键词", label)} value={q}
@@ -124,7 +124,7 @@ export function InplaceSearch({ kind, postLabel = tr("帖子"), onOpenVideo, onO
             {result && <div className="flex justify-center py-4">
               {loading && count > 0 ? <Loader label={tr("搜索结果更新中")} className="w-6 h-6 spinner" />
                 : !loading && !error && result.keyword === submitted && (result.page < result.pages
-                  ? (results.autoLoadPaused && <Button onClick={() => results.loadMore(true)} className="px-5 h-9 rounded-(--r-ctl) bg-s3 text-[13px] text-on/85 pressable">{tr("加载更多")}</Button>)
+                  ? (results.autoLoadPaused && <Button variant="secondary" onClick={() => results.loadMore(true)} className="text-[13px]">{tr("加载更多")}</Button>)
                   : count > 0 && <span className="text-[12px] text-dim">{tr("— 已经到底啦 —")}</span>)}
             </div>}
           </section>

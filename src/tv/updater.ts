@@ -119,7 +119,7 @@ export function installCachedTvUpdate(): string {
   const bridge = window.HGhubXTvInstaller;
   if (!bridge) {
     emit({
-      installerMessage: "更新包已下载并通过 SHA-256 校验（当前非 Android TV 原生宿主，请在电视设备上完成安装）。",
+      installerMessage: "更新包已就绪，请在电视上完成安装。",
       error: "",
     });
     return "unsupported";
@@ -133,7 +133,7 @@ export function installCachedTvUpdate(): string {
   if (outcome === "launched") {
     emit({
       status: "downloaded",
-      installerMessage: `已通过完整性校验（下载源：${state.downloadedSource || "GitHub"}），系统安装界面已拉起，请按遥控器确认覆盖安装。`,
+      installerMessage: "已打开系统安装界面，请按遥控器确认安装。",
       error: "",
     });
   } else if (outcome === "permission_requested") {

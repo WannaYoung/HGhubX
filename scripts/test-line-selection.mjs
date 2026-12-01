@@ -102,7 +102,7 @@ try {
     }, { seed, MAIN, MIRROR });
     await page.goto(`${origin}tests/line-selection.html`);
     await page.waitForFunction(() => window.lineSelectionSnapshot?.ready);
-    const networkGroup = page.getByRole("button", { name: "网络设置", exact: true });
+    const networkGroup = page.getByRole("button", { name: "视频源与连接设置", exact: true });
     assert.equal(await networkGroup.getAttribute("aria-expanded"), "false");
     await networkGroup.click();
     assert.equal(await networkGroup.getAttribute("aria-expanded"), "true");
@@ -110,7 +110,7 @@ try {
   }
 
   const calls = (page, command) => page.evaluate(command => window.lineSelectionFixture.calls.filter(call => call.command === command), command);
-  const sourceButton = page => page.getByRole("button").filter({ has: page.getByText("播放源", { exact: true }) });
+  const sourceButton = page => page.getByRole("button").filter({ has: page.getByText("播放线路", { exact: true }) });
 
   {
     const { context, page } = await open({ "hg.autoLine": "off" });

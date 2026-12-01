@@ -41,6 +41,9 @@
   `pickLine()`、`check()`、`attach()`、`initAutoLine()`、`setAutoLine()`。
 - 线路 UI：[`src/features/settings/LinePicker.tsx`](../../src/features/settings/LinePicker.tsx) 的
   `readState()`、`readMirrors()`、`probe()`、`applyLine()`、`saveCustom()`。
+- 已安装视频源检测：[`src-tauri/src/source/commands.rs`](../../src-tauri/src/source/commands.rs) 的
+  `source_test`，由 [`src/features/settings/useSourceChecks.ts`](../../src/features/settings/useSourceChecks.ts)
+  调度标准版单个或批量检测。它不是当前线路的 `line_health`，不会触发自动选线。
 
 ## 主运行时路径
 
@@ -103,14 +106,23 @@
 - 镜像发现：激活源 `discoverMirrors` 首次成功返回 → `remember_published()` 写入进程内可信集合（上限 256）；
   单纯读取 `line.json`、展示当前地址或手动探测都不会加入该集合。
 
+- 标准版「一键检测」以已安装名单为准，不受搜索或分组筛选影响，最多同时检测两个源。
+  点击「停止检测」、关闭面板或收到源、线路、代理变更事件后停止派发，保留完成项并丢弃未返回项的结果。
+  结果只反映当次检测；不在启动时自动检测，不切源、不清会话，也不删除失败的源。
+
 ## 约束与失败行为
 
 - 镜像发现完全在 QuickJS 沙箱内执行，受 `host.fetch` 白名单（`origins` + `publishOrigins`）、
   禁止受限头、逐跳重定向检查与单次调用超时限制；Rust 只接收归一化后的纯 HTTPS origin 列表。
 - 线路必须是纯 HTTPS origin。`normalize_base()` 拒绝路径、查询、片段、认证信息和普通内网/
   回环地址；`FakeIP` 的 198.18/19 段由网络策略单独处理。
+- 标准版「自定义镜像」保留网址键盘；地址格式不合法时在输入框下显示提示，不弹出系统校验提示，也不调用 `line_custom_set`。
 - 全部线路不可用时不得返回一个“可切换”的地址；`all-down` 必须保留当前线路，避免把可用会话
   切到无效或未验证地址。
+- 单源检测只传入该安装包声明的默认地址和允许的 origin，不继承当前线路、运行期镜像或登录 token。
+  `source_test` 沿用各源已有的列表方法；返回条目数组（包括有效空数组）才算通过。
+  沙箱执行与检测内的宿主请求共用 12 秒时限。网络错误标作「本次未连通」，其他异常标作「本次检测未通过」；
+  二者都不代表永久失效或所有线路不可用。
 - 自动选线不持久化“候选信任”。只有激活源 `discoverMirrors` 返回后才更新 `TRUSTED_MIRRORS`；
   持久化文件、探测结果和 UI 推荐都不能替代这一步。
 - 镜像未获信任导致的登录态不可用或自动重登失败不是网络错误：严格模式下未通过 `discoverMirrors`

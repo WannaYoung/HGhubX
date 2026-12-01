@@ -566,6 +566,30 @@ pub async fn invoke_source_with_ctx(
     base_override: Option<String>,
     timeout_secs: Option<u64>,
 ) -> Result<Value, String> {
+    invoke_source_in_scope(
+        store, pkg, method, input, Some((auth_token, base_override)), timeout_secs,
+    )
+    .await
+}
+
+/// A check belongs to the installed package, not the currently active line.
+pub(super) async fn invoke_source_for_check(
+    store: Arc<SourceStore>,
+    pkg: SourcePackage,
+    method: &str,
+    input: Value,
+) -> Result<Value, String> {
+    invoke_source_in_scope(store, pkg, method, input, None, Some(12)).await
+}
+
+async fn invoke_source_in_scope(
+    store: Arc<SourceStore>,
+    pkg: SourcePackage,
+    method: &str,
+    input: Value,
+    line_context: Option<(Option<String>, Option<String>)>,
+    timeout_secs: Option<u64>,
+) -> Result<Value, String> {
     let method_owned = method.to_string();
     let input_json = serde_json::to_string(&input).map_err(|e| format!("序列化输入失败：{e}"))?;
     let handle = tokio::runtime::Handle::current();
@@ -581,13 +605,20 @@ pub async fn invoke_source_with_ctx(
         let ctx = Context::full(&rt).map_err(|e| format!("初始化 QuickJS 上下文失败：{e}"))?;
         let mut allowed_origins = pkg.manifest.network.origins.clone();
         allowed_origins.extend(pkg.manifest.network.publish_origins.clone());
-        allowed_origins.extend(crate::lines::trusted_mirrors_snapshot());
-        let active_line = base_override.unwrap_or_else(crate::net::base);
-        if pkg.manifest.capabilities.lines && !active_line.is_empty() {
-            if !allowed_origins.iter().any(|o| o.eq_ignore_ascii_case(&active_line)) {
-                allowed_origins.push(active_line.clone());
+        let check_only = line_context.is_none();
+        let (auth_token, active_line) = match line_context {
+            Some((auth_token, base_override)) => {
+                allowed_origins.extend(crate::lines::trusted_mirrors_snapshot());
+                let active_line = base_override.unwrap_or_else(crate::net::base);
+                if pkg.manifest.capabilities.lines && !active_line.is_empty()
+                    && !allowed_origins.iter().any(|o| o.eq_ignore_ascii_case(&active_line))
+                {
+                    allowed_origins.push(active_line.clone());
+                }
+                (auth_token, active_line)
             }
-        }
+            None => (None, String::new()),
+        };
         let base_url = if !active_line.is_empty()
             && url::Url::parse(&active_line)
                 .ok()
@@ -653,15 +684,19 @@ pub async fn invoke_source_with_ctx(
                     }
                 }
                 let origins = fetch_origins.as_slice();
-                match fetch_handle.block_on(host_http_request(
-                    method,
-                    url,
-                    &headers,
-                    body,
-                    Some(origins),
-                    MAX_RESPONSE_BYTES,
-                    (timeout_ms / 1000).max(2),
-                )) {
+                let request = host_http_request(
+                    method, url, &headers, body, Some(origins),
+                    MAX_RESPONSE_BYTES, (timeout_ms / 1000).max(2),
+                );
+                let result = fetch_handle.block_on(async {
+                    if check_only {
+                        return tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), request)
+                            .await
+                            .map_err(|_| "请求超时".to_string())?;
+                    }
+                    request.await
+                });
+                match result {
                     Ok(v) => v.to_string(),
                     Err(e) => json!({ "__hostError": e }).to_string(),
                 }

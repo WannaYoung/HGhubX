@@ -322,7 +322,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
                 <div className="flex justify-center py-4">
                   {loading ? <Loader label={tr("搜索结果更新中")} className="w-6 h-6 spinner" />
                     : !err && result.keyword === submitted && (result.page < result.pages ? (
-                      results.autoLoadPaused && <Button onClick={() => results.loadMore(true)} className="px-5 h-9 rounded-(--r-ctl) bg-s3 text-[13px] text-on/85 pressable">{tr("加载更多")}</Button>
+                      results.autoLoadPaused && <Button variant="secondary" onClick={() => results.loadMore(true)} className="text-[13px]">{tr("加载更多")}</Button>
                     ) : <span className="text-[12px] text-dim">{tr("— 已经到底啦 —")}</span>)}
                 </div>
               </> : loading ? (

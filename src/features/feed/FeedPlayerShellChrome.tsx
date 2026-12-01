@@ -10,7 +10,8 @@ import type { FeedMeta } from "./useFeedActions";
 import type { FeedPanel } from "./useFeedViewport";
 import { PlaybackSettingsPanel } from "./PlaybackSettingsPanel";
 import { PanelSwipeArea } from "./PanelSwipeArea";
-import { holdSpeedSteps } from "./mobileHold";
+import type { MobileGestureCue } from "./mobileHold";
+import MobileGestureFeedback from "./MobileGestureFeedback";
 import {
   IBack, IBoltF, IClose, ICompress, IList, IPauseF, IPlayF, ISearch,
 } from "../../shared/ui/icons";
@@ -46,7 +47,9 @@ type Props = {
   rate: number;
   setRate: Dispatch<SetStateAction<number>>;
   effRate: number;
-  holdRate?: number;
+  gestureCue: MobileGestureCue | null;
+  lockedRate: number;
+  onUnlockSpeed: () => void;
   muted: boolean;
   setMuted: Dispatch<SetStateAction<boolean>>;
   volume: number;
@@ -60,8 +63,6 @@ type Props = {
   playKey: string;
   curId: number;
   curEp: number;
-  index: number;
-  effectiveLength: number;
   kind: "video" | "post";
   meta: FeedMeta;
   likeCount: number;
@@ -80,7 +81,8 @@ type Props = {
   onBarMove: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onBarUp: (e: ReactPointerEvent<HTMLDivElement>, cancelled?: boolean) => void;
   pickEp: (ep: number) => void;
-  go: (delta: number) => void;
+  desktopNext: { disabled: boolean; title: string };
+  onNext: () => void;
   togglePip: () => Promise<void>;
   lockControls: () => void;
   toggleFull: () => void;
@@ -96,15 +98,15 @@ type Props = {
 export function FeedPlayerShellChrome({
   videoRef, barRef, playbackClock,
   isDesktop, active, fs, idle, rotated, vpLandscape, theater, setTheater, fullscreen, controlsLocked,
-  paused, duration, rate, setRate, effRate, holdRate = 0,
+  paused, duration, rate, setRate, effRate, gestureCue, lockedRate, onUnlockSpeed,
   muted, setMuted, volume, setVolume, swipeEp, setSwipeEp, preferHevc, setPreferHevc, portraitFit, setPortraitFit,
-  playKey, curId, curEp, index, effectiveLength, kind, meta, likeCount, collectCount, episodes, related,
+  playKey, curId, curEp, kind, meta, likeCount, collectCount, episodes, related,
   follows, followPending, post, articleHtml, panel, setPanel,
   scrub, barPct, onBarDown, onBarMove, onBarUp,
-  pickEp, go, togglePip, lockControls, toggleFull, exitFs,
+  pickEp, desktopNext, onNext, togglePip, lockControls, toggleFull, exitFs,
   onFollow, openTag, openTagMenu, closePanels, pushPage, toast,
 }: Omit<Props, "clean">) {
-  const { capabilities, holdSlowEnabled } = useStore();
+  const { capabilities } = useStore();
   const playbackDisabled = kind === "video" && !hasPlaybackCapability(capabilities);
   const liveMeta = { ...meta, like: likeCount, collect: collectCount };
   const landscapeStage = rotated || vpLandscape;
@@ -143,8 +145,8 @@ export function FeedPlayerShellChrome({
           seekEnabled={active && !controlsLocked}
           seekKey={playKey}
           dockInset={panel ? 372 : 0}
-          nextDisabled={!(swipeEp && episodes.some((e) => e.ep_num === curEp + 1)) && index >= effectiveLength - 1}
-          nextTitle={swipeEp && episodes.some((e) => e.ep_num === curEp + 1) ? tr("下一集 ↓") : tr("下一部 ↓")}
+          nextDisabled={desktopNext.disabled}
+          nextTitle={desktopNext.title}
           swipeEp={swipeEp}
           onToggleSwipe={() => { const next = !swipeEp; setSwipeEp(next); toast(next ? tr("上下划切集已开启") : tr("上下划切集已关闭"), "info", "playback-hint"); }}
           onToggle={() => videoRef.current?.toggle()}
@@ -157,55 +159,18 @@ export function FeedPlayerShellChrome({
           onLock={lockControls}
           onTheater={() => setTheater((v) => !v)}
           onFullscreen={toggleFull}
-          onNext={() => {
-            if (swipeEp) {
-              const nx = episodes.find((e) => e.ep_num === curEp + 1);
-              if (nx) {
-                pickEp(nx.ep_num);
-                toast(tr("第 {0}集{1}", nx.ep_num, episodes.length ? ` / ${episodes.length}` : ""), "info", "playback-hint");
-                return;
-              }
-            }
-            go(1);
-          }}
+          onNext={onNext}
         />
       )}
 
-      {/* 移动端长按临时倍速指示条（默认 1.5×~6×，开启长按左半屏减速后为 0.5×~6×，松手即恢复） */}
-      {!isDesktop && active && holdRate > 0 && (() => {
-        const holdMode = holdRate < 1 ? "slow" : "fast";
-        const steps = holdSpeedSteps(holdSlowEnabled);
-        return (
-          <div
-            role="status"
-            aria-live="polite"
-            data-hold-speed-pill
-            data-hold-mode={holdMode}
-            className="mobile-hold-speed-pill"
-            style={{ top: rotated ? 18 : "calc(var(--sat, 0px) + 18px)" }}>
-            <span className="mobile-hold-speed-value">{holdRate}×</span>
-            <span className="mobile-hold-speed-chevrons" data-dir={holdMode} aria-hidden="true">
-              <span /><span />
-            </span>
-            <span className="mobile-hold-speed-steps" aria-hidden="true">
-              {steps.map((step, idx) => (
-                <span
-                  key={step}
-                  data-zone-gap={(holdSlowEnabled && idx === 2) || undefined}
-                  data-active={step === holdRate || undefined}
-                />
-              ))}
-            </span>
-            <span className="mobile-hold-speed-hint">{tr("左右滑调速")}</span>
-          </div>
-        );
-      })()}
+      {!isDesktop && active && !controlsLocked &&
+        <MobileGestureFeedback cue={gestureCue} lockedRate={lockedRate} onUnlock={onUnlockSpeed} />}
 
       {/* 移动端全屏顶部/底部柔光渐变底衬（无 backdrop-filter，保证亮画面控件清晰且不闪烁） */}
       {!isDesktop && fs && !idle && (
         <>
-          <div className="mobile-fs-top-scrim" aria-hidden="true" />
-          <div className="mobile-fs-header"
+          <div className="mobile-idle-chrome mobile-fs-top-scrim" aria-hidden="true" />
+          <div className="mobile-idle-chrome mobile-fs-header"
             style={{
               top: fsTopBase,
               paddingLeft: fsSafeLeft,
@@ -220,20 +185,20 @@ export function FeedPlayerShellChrome({
               <span className="mobile-fs-ep-pill">{tr("第 {0}/{1} 集", curEp, episodes.length)}</span>
             )}
           </div>
-          <div className="mobile-fs-bottom-scrim" aria-hidden="true" />
+          <div className="mobile-idle-chrome mobile-fs-bottom-scrim" aria-hidden="true" />
         </>
       )}
 
       {/* 移动端全屏进度条（位于控制行上方，无重叠，闲置横拖画面可自动唤起） */}
       {!isDesktop && fs && (!idle || scrubbing) && (
         <div
-          className="absolute inset-x-0 z-30"
+          className={`absolute inset-x-0 z-30 ${scrubbing ? "" : "mobile-idle-chrome"}`}
           style={{
             bottom: idle ? fsBottomBase : `calc(${fsBottomBase} + 50px)`,
             paddingLeft: fsSafeLeft,
             paddingRight: fsSafeRight,
             height: 36,
-            transition: "bottom .2s cubic-bezier(.2,0,0,1)",
+            transition: "bottom .2s cubic-bezier(.2,0,0,1), opacity .25s ease",
           }}>
           <div ref={barRef} data-seek-bar data-scrubbing={scrubbing || undefined} className="relative h-full" style={{ touchAction: "none" }}
             onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={(e) => onBarUp(e, false)} onPointerCancel={(e) => onBarUp(e, true)}>
@@ -273,7 +238,7 @@ export function FeedPlayerShellChrome({
       {/* 移动端：沉浸全屏（安卓 WebView 不支持 Fullscreen API，改用应用内沉浸层） */}
       {!isDesktop && fs && !idle && (
         <>
-          <div className="mobile-fs-controls absolute inset-x-0 z-40 flex items-center"
+          <div className="mobile-idle-chrome mobile-fs-controls absolute inset-x-0 z-40 flex items-center"
             style={{
               bottom: fsBottomBase,
               paddingLeft: fsSafeLeft,
@@ -294,6 +259,7 @@ export function FeedPlayerShellChrome({
               <Button
                 aria-label={tr("切换倍速，当前 {0} 倍", effRate)}
                 onClick={() => {
+                  onUnlockSpeed();
                   const seq = [1, 1.25, 1.5, 2];
                   const i = seq.indexOf(rate);
                   setRate(seq[(i + 1) % seq.length]);
@@ -340,7 +306,7 @@ export function FeedPlayerShellChrome({
         <>
           <Sheet open={active && panel === "more"} label={tr("播放设置")} z={`playback-settings-overlay feed-panel-overlay${landscapeStage ? " is-landscape-drawer" : ""}`} onClose={() => setPanel(null)}>
             <PlaybackSettingsPanel
-              rate={rate} onRate={(value) => { setRate(value); videoRef.current?.rate(value); }}
+              rate={rate} onRate={(value) => { onUnlockSpeed(); setRate(value); videoRef.current?.rate(value); }}
               preferHevc={preferHevc} onPreferHevc={setPreferHevc}
               portraitFit={portraitFit} onPortraitFit={setPortraitFit}
               videoId={curId} ep={curEp} title={meta.title} coverUrl={meta.cover}
@@ -441,7 +407,7 @@ export function FeedMobileTopTools({
 }) {
   if (isDesktop || controlsLocked || !active || (fs && idle) || (!fs && clean)) return null;
   return (
-    <div className="feed-mobile-top-tools absolute z-40 flex items-center gap-2"
+    <div className="mobile-idle-chrome feed-mobile-top-tools absolute z-40 flex items-center gap-2"
       style={{
         top: rotated ? 12 : "calc(var(--sat, 0px) + 6px)",
         right: rotated ? "calc(var(--sab, 0px) + 12px)" : "calc(var(--sar, 0px) + 12px)",

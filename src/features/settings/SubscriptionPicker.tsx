@@ -8,8 +8,10 @@ import {
 } from "../../shared/api/api";
 import { N_, tr } from "../../shared/i18n";
 import { Button, Input } from "../../shared/ui/ios/controls";
+import SourceCheckbox from "./SourceCheckbox";
 
 const PROBE_BATCH_SIZE = 6;
+const SUBSCRIPTION_ACTION = "min-h-11 max-w-full text-[13px] font-medium";
 
 const PROBE_REASON_KEYS: ReadonlySet<string> = new Set([
   N_("仅支持 HTTPS"),
@@ -231,51 +233,47 @@ export default function SubscriptionPicker({
         />
       )}
 
-      <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
+          variant="secondary"
           disabled={busy || searched.length === 0}
           onClick={() => { void startProbe(); }}
-          className={`h-7 px-2.5 rounded-(--r-sm) text-[11.5px] font-medium pressable tabular-nums ${
-            probing
-              ? "bg-amber-500/20 text-amber-500 ring-1 ring-amber-500/40"
-              : "bg-primary/20 text-primary ring-1 ring-primary/35"
-          }`}
+          className={`${SUBSCRIPTION_ACTION} tabular-nums`}
         >
           {probing
-            ? tr("停止测试（{0}/{1}）", probeDone, probeTotal)
+            ? <span className="text-amber">{tr("停止测试（{0}/{1}）", probeDone, probeTotal)}</span>
             : allSearchedTested
               ? tr("重新测试")
               : tr("测试可用性")}
         </Button>
         {availableSelectable.length > 0 && (
           <Button
+            variant="secondary"
             disabled={busy}
             onClick={selectAvailable}
-            className="h-7 px-2.5 rounded-(--r-sm) bg-mint/15 text-mint ring-1 ring-mint/35 text-[11.5px] font-medium pressable tabular-nums"
+            className={`${SUBSCRIPTION_ACTION} tabular-nums`}
           >
-            {tr("一键选可用（{0}）", availableSelectable.length)}
+            <span className="text-mint">{tr("一键选可用（{0}）", availableSelectable.length)}</span>
           </Button>
         )}
         {testedCount > 0 && (
           <Button
             disabled={busy}
+            aria-pressed={onlyAvailable}
             onClick={() => setOnlyAvailable((v) => !v)}
-            className={`h-7 px-2.5 rounded-(--r-sm) text-[11.5px] pressable ${
-              onlyAvailable
-                ? "bg-mint/15 text-mint ring-1 ring-mint/35"
-                : "bg-s3 text-on"
-            }`}
+            className="ios-filter-pill"
+            style={{ minBlockSize: 44 }}
           >
             {tr("仅看可用")}
           </Button>
         )}
-        <Button disabled={busy} onClick={selectAllVisible} className="h-7 px-2.5 rounded-(--r-sm) bg-s3 text-[11.5px] text-on pressable">
+        <Button variant="secondary" disabled={busy} onClick={selectAllVisible} className={SUBSCRIPTION_ACTION}>
           {tr("全选")}
         </Button>
-        <Button disabled={busy} onClick={selectUninstalledVisible} className="h-7 px-2.5 rounded-(--r-sm) bg-s3 text-[11.5px] text-on pressable">
+        <Button variant="secondary" disabled={busy} onClick={selectUninstalledVisible} className={SUBSCRIPTION_ACTION}>
           {tr("未安装")}
         </Button>
-        <Button disabled={busy} onClick={() => setSelected(new Set())} className="h-7 px-2.5 rounded-(--r-sm) bg-s3 text-[11.5px] text-mut pressable">
+        <Button variant="secondary" disabled={busy} onClick={() => setSelected(new Set())} className={SUBSCRIPTION_ACTION}>
           {tr("清空")}
         </Button>
       </div>
@@ -292,16 +290,14 @@ export default function SubscriptionPicker({
           return (
             <label
               key={item.id}
-              className={`flex items-center gap-2.5 px-2.5 py-2 rounded-(--r-sm) cursor-pointer select-none transition-colors ${
+              className={`flex min-h-11 items-center gap-2.5 px-2.5 py-2 rounded-(--r-sm) cursor-pointer select-none transition-colors ${
                 checked ? "bg-primary/15 ring-1 ring-primary/40" : "bg-s3/70 hover:bg-s3"
               }`}
             >
-              <input
-                type="checkbox"
+              <SourceCheckbox
                 checked={checked}
                 disabled={busy}
                 onChange={() => toggle(item.id)}
-                className="w-4 h-4 shrink-0 accent-primary"
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
@@ -337,14 +333,15 @@ export default function SubscriptionPicker({
         })}
       </div>
 
-      <div className="flex items-center gap-2 pt-0.5">
-        <Button disabled={busy} onClick={handleCancel} className="h-9 px-3.5 rounded-(--r-ctl) bg-s3 text-[13px] text-on pressable">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <Button variant="secondary" disabled={busy} onClick={handleCancel} className={SUBSCRIPTION_ACTION}>
           {tr("返回")}
         </Button>
         <Button
+          variant="primary"
           disabled={busy || selected.size === 0}
           onClick={submit}
-          className="flex-1 h-9 rounded-(--r-ctl) brand-grad text-[13px] font-semibold text-on-primary pressable disabled:opacity-50"
+          className="min-h-11 min-w-0 flex-[1_1_10rem] px-5 text-[13px] font-semibold [overflow-wrap:anywhere]"
         >
           {busy ? tr("导入中…") : tr("导入所选（{0}）", selected.size)}
         </Button>

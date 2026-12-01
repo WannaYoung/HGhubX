@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 
 const root = resolve(process.env.NETWORK_SETTINGS_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const expectMissing = process.argv.includes("--expect-missing");
+const connectionGroupLabel = expectMissing ? "网络设置" : "视频源与连接设置";
 const output = join(root, "test-results", "network-settings", new Date().toISOString().replace(/[:.]/g, "-"));
 await mkdir(output, { recursive: true });
 const report = { environment: "Actual Settings/LinePicker/ProxySettings/store, Chromium, mocked IPC", passed: [], errors: [], external: [] };
@@ -115,24 +116,25 @@ try {
     }, { theme });
     await page.goto(`${origin}tests/line-selection.html`);
     await page.waitForFunction(() => window.lineSelectionSnapshot?.ready);
-    const networkGroup = page.getByRole("button", { name: "网络设置", exact: true });
+    const networkGroup = page.getByRole("button", { name: connectionGroupLabel, exact: true });
     // Historical baselines can predate the collapsible settings groups.
     if (!expectMissing || await networkGroup.count()) {
       await networkGroup.waitFor();
       assert.equal(await networkGroup.getAttribute("aria-expanded"), "false");
       await networkGroup.click();
-      await page.getByRole("button", { name: "网络设置", exact: true, expanded: true }).waitFor();
+      await page.getByRole("button", { name: connectionGroupLabel, exact: true, expanded: true }).waitFor();
       assert.equal(await networkGroup.getAttribute("aria-expanded"), "true");
     }
     return { page, context };
   }
   const calls = (page, command) => page.evaluate(command => window.networkSettingsFixture.calls.filter(row => row.command === command), command);
   const row = (page, name) => page.getByRole("button").filter({ has: page.getByText(name, { exact: true }) });
+  const openLinePicker = page => row(page, expectMissing ? "播放源" : "播放线路").click();
 
   if (expectMissing) {
     const { page, context } = await open();
     assert.equal(await row(page, "代理访问").count(), 0);
-    await row(page, "播放源").click();
+    await openLinePicker(page);
     const dialog = page.getByRole("dialog", { name: "选择播放源" });
     await dialog.getByRole("button").filter({ hasText: "固定线路" }).waitFor();
     assert.equal(await dialog.getByRole("textbox", { name: "镜像地址" }).count(), 0);
@@ -142,8 +144,8 @@ try {
   } else {
   {
     const { page, context } = await open();
-    await row(page, "播放源").click();
-    const dialog = page.getByRole("dialog", { name: "选择播放源" });
+    await openLinePicker(page);
+    const dialog = page.getByRole("dialog", { name: "选择播放线路" });
     const input = dialog.getByRole("textbox", { name: "镜像地址" });
     await input.fill("http://bad.fixture.invalid/path");
     await dialog.getByRole("button", { name: "保存镜像" }).click();
@@ -169,8 +171,8 @@ try {
       window.networkSettingsFixture.base = "https://custom.fixture.invalid";
       window.networkSettingsFixture.custom = true;
     });
-    await row(page, "播放源").click();
-    const dialog = page.getByRole("dialog", { name: "选择播放源" });
+    await openLinePicker(page);
+    const dialog = page.getByRole("dialog", { name: "选择播放线路" });
     const input = dialog.getByRole("textbox", { name: "镜像地址" });
     await page.waitForFunction(() => document.querySelector("#custom-line-address")?.value === "https://custom.fixture.invalid");
     await dialog.getByRole("button", { name: "保存镜像" }).click();
@@ -178,7 +180,7 @@ try {
     await page.waitForFunction(() => window.lineSelectionSnapshot.user?.id === 9);
     assert.equal(await page.evaluate(() => window.lineSelectionSnapshot.user?.id), 9);
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await row(page, "播放源").click();
+    await openLinePicker(page);
     await page.waitForFunction(() => document.querySelector("#custom-line-address")?.value === "https://custom.fixture.invalid");
     assert.equal(await input.inputValue(), "https://custom.fixture.invalid");
     report.passed.push("Saved custom address fills the form after reopen; saving unchanged origin preserves login");

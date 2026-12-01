@@ -6,14 +6,13 @@ import {
 import { formatSourceImportError } from "../../shared/api/errorFormat";
 import { useStore } from "../../shared/model/store";
 import { Button, Surface, TextArea } from "../../shared/ui/ios/controls";
+import ProjectFeedbackButton from "../../shared/ui/ProjectFeedbackButton";
 import { ILink, IScan, ISettings, Logo } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { pasteText } from "../../shared/lib/clipboard";
 import { buildDemoOfflinePackageJson } from "../../shared/lib/demoSource";
 import SubscriptionPicker from "../../features/settings/SubscriptionPicker";
 import TvQrSyncModal from "../../features/settings/TvQrSyncModal";
-
-const DEFAULT_SOURCE_URL = "https://cdn.jsdelivr.net/npm/hghg-src@latest/hg.json";
 
 export default function SourceOnboarding({
   state,
@@ -25,7 +24,7 @@ export default function SourceOnboarding({
   onOpenSettings: () => void;
 }) {
   const { toast } = useStore();
-  const [draft, setDraft] = useState(DEFAULT_SOURCE_URL);
+  const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [errorNetwork, setErrorNetwork] = useState(false);
@@ -215,6 +214,11 @@ export default function SourceOnboarding({
                 </Button>
               </>
             )}
+          </Surface>
+
+          <Surface className="rounded-(--r-md) bg-s2 p-2 space-y-2">
+            <ProjectFeedbackButton channel="issues" />
+            <ProjectFeedbackButton channel="telegram" className="px-2.5" />
           </Surface>
 
           <Surface className="rounded-(--r-md) bg-s2 p-3.5 flex items-center justify-between gap-3">

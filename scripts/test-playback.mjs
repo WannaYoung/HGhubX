@@ -16,7 +16,7 @@ const scriptScenarios = {
   tv: { script: "test-tv-remote.mjs", timeout: 480000, metrics: { transport: "mock Tauri IPC; actual TV bootstrap, worker, library and player" } },
   "post-flicker": { script: "test-post-flicker.mjs", timeout: 240000, metrics: { transport: "mock Tauri IPC; real PostDetail/AppProvider/Player; local HLS fixture" } },
 };
-const ALL_SCENARIOS = ["seek", "legacy", "lifecycle", "gesture", "proxy", "portrait-fit", "episode-toast", "ambient", "balance-volume", "super-resolution", "super-resolution-2x", "super-resolution-cas", "super-resolution-detail", "super-resolution-detail-balanced", "super-resolution-detail-strong", "super-resolution-detail-ai", "ios-native", "recovery", "review", "tv", "post-flicker"];
+const ALL_SCENARIOS = ["seek", "legacy", "lifecycle", "gesture", "fullscreen-identity", "proxy", "portrait-fit", "episode-toast", "ambient", "balance-volume", "super-resolution", "super-resolution-2x", "super-resolution-cas", "super-resolution-detail", "super-resolution-detail-balanced", "super-resolution-detail-strong", "super-resolution-detail-ai", "ios-native", "recovery", "review", "tv", "post-flicker"];
 const { values: args } = parseArgs({ options: {
   "media-dir": { type: "string" }, output: { type: "string" }, "browser-executable": { type: "string" },
   scenarios: { type: "string", default: "seek,legacy,lifecycle,gesture,proxy,portrait-fit" }, help: { type: "boolean" },
@@ -112,7 +112,7 @@ async function balanceVolumeChecks(page) {
   // the shared AudioContext and attaches the media-element source exactly once.
   await page.addInitScript(() => {
     localStorage.setItem("hghubx_app_v1", JSON.stringify({ balanceVolume: true }));
-    localStorage.setItem("hghubx_mobile_hold_guide_v1", "1");
+    localStorage.setItem("hghubx_mobile_hold_guide_v2", "1");
   });
   await loadPlayer(page);
   await page.getByRole("button", { name: "取消静音", exact: true }).click();
@@ -225,10 +225,19 @@ async function gestureChecks(page) {
     const { promise, resolve } = Promise.withResolvers();
     window.__playGate = promise;
     window.__releasePlay = resolve;
+    const params = new URLSearchParams(location.search);
+    if (params.has("swipe-ep")) {
+      localStorage.setItem("hghubx_swipe_ep_v2", "1");
+      localStorage.setItem("hghubx_app_v1", JSON.stringify({ swipeEp: false }));
+      // Recreate initial tag verification, when the Feed scroller has not mounted yet.
+      localStorage.setItem("hghubx_content_preferences_v1", JSON.stringify({ blockedTags: ["unrelated-fixture-tag"] }));
+    } else if (params.has("rotation-keep")) {
+      localStorage.removeItem("hghubx_content_preferences_v1");
+    }
     window.__TAURI_INTERNALS__ = { invoke: async () => null };
   });
-  await page.goto(`${report.ui}/tests/player-seek.html?diagnostics=1&swipe-ep=1&proxy=${encodeURIComponent(report.media)}`);
-  const guide = page.getByRole("dialog", { name: "视频长按操作提示", exact: true });
+  await page.goto(`${report.ui}/tests/player-seek.html?diagnostics=1&portrait-fit=1&swipe-ep=1&proxy=${encodeURIComponent(report.media)}`);
+  const guide = page.getByRole("dialog", { name: "播放手势", exact: true });
   await guide.waitFor({ state: "visible" });
   await page.waitForFunction(() => document.querySelector("video")?.paused);
   await guide.getByRole("button", { name: "知道了", exact: true }).click();
@@ -239,7 +248,7 @@ async function gestureChecks(page) {
     const surface = document.querySelector('video').parentElement.parentElement;
     const bounds = surface.getBoundingClientRect();
     for (const type of ['pointerdown','pointerup']) surface.dispatchEvent(new PointerEvent(type, {
-      bubbles:true, pointerId:91, pointerType:'touch', button:0, clientX:bounds.x+100, clientY:bounds.y+100,
+      bubbles:true, pointerId:91, pointerType:'touch', button:0, clientX:bounds.x+bounds.width/2, clientY:bounds.y+bounds.height/2,
     }));
   });
   const clean = () => page.locator('.player-root').getAttribute('data-clean');
@@ -281,22 +290,125 @@ async function gestureChecks(page) {
     surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 92, pointerType: 'touch', button: 0, clientX: bounds.x + 220, clientY: bounds.y + 220 }));
   });
   await page.waitForFunction(() => !document.querySelector('[data-seek-bar]')?.dataset.scrubbing);
-  // 默认关闭「长按左半屏减速」时，长按屏幕左侧同样触发临时加速（2x），且无锁定胶囊。
-  const holdBox = await page.locator('[data-mobile-hold-target]').first().boundingBox();
+  // 用真实触摸在同一次长按中先下移，再跨到屏幕右上方；不需要对准提示。
+  await centerPlay.click();
+  await page.waitForFunction(() => !document.querySelector("video").paused);
+  const surface = page.locator('[data-mobile-hold-target]').first();
+  const holdBox = await surface.boundingBox();
   assert(holdBox, 'Gesture surface must expose a hold target');
-  const holdPoint = { x: holdBox.x + holdBox.width * .22, y: holdBox.y + holdBox.height * .28 };
-  await page.evaluate(({ x, y }) => {
-    const surface = document.querySelector('[data-mobile-hold-target]');
-    surface.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 94, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y }));
-  }, holdPoint);
-  await page.waitForFunction(() => document.querySelector('video')?.playbackRate > 1.5);
-  assert.equal(await page.getByText(/移入此处锁定|松手即可锁定|已锁定 · 点按解除/).count(), 0,
-    'Speed-lock capsule and its prompts must be removed');
-  await page.evaluate(({ x, y }) => {
-    const surface = document.querySelector('[data-mobile-hold-target]');
-    surface.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 94, pointerType: 'touch', isPrimary: true, button: 0, buttons: 0, clientX: x, clientY: y }));
-  }, holdPoint);
-  await page.waitForFunction(() => document.querySelector('video')?.playbackRate === 1);
+  const viewport = page.viewportSize();
+  assert(viewport, "The gesture fixture must have a viewport");
+  const holdPoint = { x: holdBox.x + holdBox.width * .25, y: holdBox.y + holdBox.height * .48 };
+  const downPoint = { ...holdPoint, y: viewport.height * .65 };
+  const upperRight = { x: viewport.width * .87, y: viewport.height * .25 };
+  const upperLeft = { x: viewport.width * .12, y: viewport.height * .22 };
+  const slidePoint = { x: holdPoint.x + 48, y: holdPoint.y + 36 };
+  const reversePoint = { ...slidePoint, x: holdPoint.x + 18 };
+  const initialVideo = await video.elementHandle();
+  const getScrollTop = () => surface.evaluate(el => el.closest("section").parentElement.scrollTop);
+  const scrollTop = await getScrollTop();
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, point) => cdp.send("Input.dispatchTouchEvent", {
+    type,
+    touchPoints: point ? [{ x: Math.round(point.x), y: Math.round(point.y), id: 0 }] : [],
+  });
+  const lockedHudTop = {};
+  let touching = false;
+  try {
+    await touch("touchStart", holdPoint);
+    touching = true;
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 2);
+    const target = page.locator('[data-speed-lock-target]');
+    assert.equal(await target.getAttribute("data-armed"), "false", "A stationary hold must not arm the lock");
+    await touch("touchMove", downPoint);
+    assert.equal(await target.getAttribute("data-armed"), "false", "Moving down must keep the hold unlocked");
+    await touch("touchMove", upperRight);
+    await page.locator('[data-speed-lock-target][data-armed="true"]').waitFor({ state: "visible", timeout: 3000 });
+    assert.equal(await initialVideo.evaluate(el => el === document.querySelector("video")), true,
+      "Dragging a held playback gesture into the lock zone must keep the current video");
+    assert.ok(Math.abs(await getScrollTop() - scrollTop) <= 1, "A speed-lock drag must not scroll the feed");
+    await touch("touchMove", holdPoint);
+    await page.locator('[data-speed-lock-target][data-armed="false"]').waitFor({ state: "visible" });
+    await touch("touchMove", slidePoint);
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 2.5);
+    await touch("touchMove", reversePoint);
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 2);
+    await touch("touchEnd");
+    touching = false;
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 1);
+
+    // 从上方起手不自动锁，先横滑调速，再短距离上移，松手固定当前档位。
+    await touch("touchStart", upperLeft);
+    touching = true;
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 2);
+    assert.equal(await target.getAttribute("data-armed"), "false", "Starting inside the upper zone must not arm a stationary hold");
+    const tuneInside = { ...upperLeft, x: upperLeft.x + 36 };
+    await touch("touchMove", tuneInside);
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 2.5);
+    await touch("touchMove", { ...tuneInside, y: tuneInside.y - 16 });
+    await page.locator('[data-speed-lock-target][data-armed="true"]').waitFor({ state: "visible", timeout: 3000 });
+    await touch("touchEnd");
+    touching = false;
+    const badge = page.locator('[data-speed-lock-active]');
+    await badge.waitFor({ state: "visible" });
+    assert.equal(await initialVideo.evaluate(el => el === document.querySelector("video") && el.playbackRate === 2.5), true,
+      "Releasing in the upper zone must keep the current video at the held rate");
+    const checkLockedHud = async (layout, rotated = false) => {
+      await badge.waitFor({ state: "visible" });
+      const geometry = await badge.evaluate((element, rotated) => {
+        const player = element.closest(".player-root");
+        const root = player.getBoundingClientRect();
+        const rect = element.getBoundingClientRect();
+        const header = player.querySelector(".mobile-fs-header")?.getBoundingClientRect();
+        const color = getComputedStyle(element).backgroundColor;
+        return {
+          alpha: Number(color.match(/^rgba\([^)]*,\s*([0-9.]+)\)$/)?.[1] ?? 1),
+          top: rotated ? root.right - rect.right : rect.top - root.top,
+          centerOffset: rotated ? rect.top + rect.height / 2 - (root.top + root.height / 2)
+            : rect.left + rect.width / 2 - (root.left + root.width / 2),
+          headerBottom: header ? (rotated ? root.right - header.left : header.bottom - root.top) : null,
+        };
+      }, rotated);
+      assert.ok(geometry.top >= 40 && geometry.top <= 130,
+        `Locked rate must be near the visual top in ${layout}; got ${geometry.top}px`);
+      assert.ok(Math.abs(geometry.centerOffset) <= 16,
+        `Locked rate must be visually centered in ${layout}; offset ${geometry.centerOffset}px`);
+      assert.ok(geometry.alpha <= .55, `The lock capsule must leave the video visible in ${layout}; alpha ${geometry.alpha}`);
+      if (layout !== "portrait") {
+        assert.ok(geometry.headerBottom !== null && geometry.top >= geometry.headerBottom + 2,
+          `Locked rate must clear the fullscreen header in ${layout}; header bottom=${geometry.headerBottom}px`);
+      }
+      lockedHudTop[layout] = Math.round(geometry.top);
+    };
+    await checkLockedHud("portrait");
+    // Use asymmetric insets during rotation, as with a display cutout.
+    await page.locator(".player-root").evaluate(root => {
+      root.style.setProperty("--sat", "28px");
+      root.style.setProperty("--sab", "12px");
+      root.style.setProperty("--sal", "10px");
+      root.style.setProperty("--sar", "18px");
+    });
+    await page.getByRole("button", { name: "全屏", exact: true }).click();
+    await page.locator(".player-root.fs-landscape").waitFor();
+    await checkLockedHud("rotated landscape", true);
+    await page.setViewportSize({ width: viewport.height, height: viewport.width });
+    await page.locator(".player-root.fs-immersive").waitFor();
+    await checkLockedHud("native landscape");
+    await page.getByRole("button", { name: "退出全屏", exact: true }).click();
+    await page.setViewportSize(viewport);
+    await page.locator(".player-root:not(.fs-landscape):not(.fs-immersive)").waitFor();
+    await badge.click();
+    await badge.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector("video")?.playbackRate === 1);
+  } finally {
+    if (touching) await touch("touchCancel").catch(() => {});
+    await cdp.detach();
+    await initialVideo.dispose();
+  }
+  // 恢复切集偏好，继续验证原先的连续切集和开关提示。
+  const swipeToggle = page.locator('button.mobile-playback-quick[aria-label*="上下划切集"]').first();
+  await swipeToggle.click();
+  assert.equal(await swipeToggle.getAttribute("aria-pressed"), "true", "Episode swipe must be enabled before the episode checks");
   // 2.2.0 反馈回归：切集过渡期（下一集地址未解析）手势 overlay 必须常驻。
   // 修复前第二划落在卸载后的封面/滚动列表上被丢弃或切到别的视频；修复后集数连加且视频不变。
   await page.evaluate(() => window.playerSeekFixture.setLogging(true));
@@ -317,7 +429,6 @@ async function gestureChecks(page) {
   await page.waitForFunction(() => window.playerSeekFixture.logs.some(e => e.event === 'play.resolve' && e.data.video_id === 991 && e.data.episode === 3));
   assert.equal(await page.evaluate(() => window.playerSeekFixture.logs.some(e => e.event === 'play.resolve' && e.data.video_id === 992)), false,
     'Fast episode swipes must stay on the same video');
-  const swipeToggle = page.locator('button.mobile-playback-quick[aria-label*="上下划切集"]').first();
   for (let i = 0; i < 3; i++) {
     await swipeToggle.click();
     await page.waitForTimeout(80);
@@ -356,7 +467,98 @@ async function gestureChecks(page) {
   const afterReturnPortrait = await activeVideoIds();
   assert.equal(afterReturnPortrait.some(id => id !== 992), false, `Returning to portrait must stay on video 992, got active ids ${JSON.stringify(afterReturnPortrait)}`);
 
-  return { singleTapMs, bottomOnlyScrub: true, temporaryHoldRestored: 1, fastSwipeEpisodes: [2, 3], sameVideo: true, swipeToggleToastCards: 1, rotationKeptVideo: 992 };
+  return { singleTapMs, bottomOnlyScrub: true, temporaryHoldRestored: 1, upperLockRetained: 2.5, lockedHudTop, fastSwipeEpisodes: [2, 3], sameVideo: true, swipeToggleToastCards: 1, rotationKeptVideo: 992 };
+}
+
+async function fullscreenIdentityCheck(page) {
+  await page.addInitScript(() => {
+    const windows = new URLSearchParams(location.search).has("windows-fs");
+    localStorage.setItem("hghubx_mobile_hold_guide_v2", "1");
+    if (windows) Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36" });
+    window.__fullscreenCommands = [];
+    window.__elementFullscreenRequests = 0;
+    if (windows) HTMLElement.prototype.requestFullscreen = async () => { window.__elementFullscreenRequests++; };
+    window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" } },
+      async invoke(command, args) {
+        if (command === "set_orientation" || command === "plugin:window|set_fullscreen") {
+          window.__fullscreenCommands.push([command, args]);
+        }
+        return null;
+      },
+    };
+  });
+
+  const rememberVideo = () => page.evaluate(() => {
+    window.__fullscreenVideo = document.querySelector("video");
+  });
+  const assertSameVideo = async stage => {
+    assert.equal(await page.locator("video").evaluate(video => video === window.__fullscreenVideo), true,
+      `${stage}: fullscreen must retain the same video element on item 992`);
+  };
+  const assertScrollAnchor = () => page.waitForFunction(() => {
+    const active = document.querySelector(".player-root section:not([inert])");
+    const box = active?.parentElement;
+    return box && Math.abs(box.scrollTop - box.clientHeight) <= 1;
+  });
+  const exit = page.getByRole("button", { name: "退出全屏", exact: true });
+  const fixture = "&portrait-fit=1&rotation-keep=1";
+  await loadPlayer(page, false, fixture);
+  await page.waitForFunction(() => {
+    const video = document.querySelector("video");
+    return video?.videoWidth > video?.videoHeight && !video.paused;
+  });
+  await rememberVideo();
+  await assertScrollAnchor();
+
+  // Simulate a scroll-snap offset delivered just before the fullscreen tap:
+  // scrollTop already points at 993, but navigation to it has not settled.
+  await page.getByRole("button", { name: "全屏", exact: true }).evaluate(button => {
+    const box = button.closest("section").parentElement;
+    box.scrollTop = 2 * box.clientHeight;
+    if (Math.abs(box.scrollTop - 2 * box.clientHeight) > 1) throw new Error("stale scroll offset was not applied");
+    box.dispatchEvent(new Event("scroll"));
+    button.click();
+  });
+  await page.locator(".player-root.fs-landscape").waitFor();
+  await assertSameVideo("iOS manual landscape");
+  await page.waitForFunction(() => window.__fullscreenCommands.some(([cmd, args]) => cmd === "set_orientation" && args.landscape));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator(".player-root.fs-immersive").waitFor();
+  await assertSameVideo("iOS native viewport after CSS fallback");
+  await exit.click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertScrollAnchor();
+  await assertSameVideo("iOS return to portrait");
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator(".player-root.fs-immersive").waitFor();
+  await assertSameVideo("automatic landscape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertScrollAnchor();
+  await assertSameVideo("automatic return to portrait");
+
+  await page.setViewportSize({ width: 1120, height: 800 });
+  await loadPlayer(page, false, fixture + "&windows-fs=1");
+  await rememberVideo();
+  await page.locator(".player-root").hover();
+  await page.getByRole("button", { name: "全屏", exact: true }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.desktopFs === "true");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const stage = page.locator(".player-root");
+  assert.equal(await stage.locator("section:visible").count(), 1, "Windows fullscreen must only display the active Feed item");
+  assert.equal(await stage.evaluate(el => getComputedStyle(el).transform), "none", "Windows fullscreen must clear the composited transform");
+  await assertSameVideo("Windows window fullscreen");
+  await stage.hover();
+  await exit.click();
+  await page.waitForFunction(() => document.documentElement.dataset.desktopFs !== "true");
+  await assertScrollAnchor();
+  await assertSameVideo("Windows fullscreen exit");
+  assert.deepEqual(await page.evaluate(() => ({
+    window: window.__fullscreenCommands.filter(([command]) => command === "plugin:window|set_fullscreen").map(([, args]) => args.value),
+    element: window.__elementFullscreenRequests,
+  })), { window: [true, false], element: 0 }, "Windows must use Tauri window fullscreen, not Element Fullscreen");
+  return { retainedVideo: 992, iosManualAndAuto: true, windowsWindowFullscreen: true };
 }
 
 // issue #142 回归：手机竖屏视口 + 真实竖屏源（360x640，高>宽）。
@@ -530,7 +732,7 @@ async function episodeToastChecks(page, dir) {
 async function superResolutionChecks(page, dir) {
   // The fixture is a 320x180 HLS stream. The mobile portrait viewport must
   // still upscale it into the overlay instead of silently falling back.
-  await page.addInitScript(() => localStorage.setItem("hghubx_mobile_hold_guide_v1", "1"));
+  await page.addInitScript(() => localStorage.setItem("hghubx_mobile_hold_guide_v2", "1"));
   await loadPlayer(page, false, "&sr=1");
   const guideDone = page.locator(".mobile-hold-guide-done").first();
   if (await guideDone.count()) {
@@ -604,7 +806,7 @@ async function superResolutionQualityChecks(page, dir, variant = "fsr", detailGa
   // A 2x display is FSR1's normal operating range. Keep the wrapper at 640x360
   // so the canvas is 1:1 with CSS pixels; otherwise the browser scales the
   // canvas again and hides the actual FSR result.
-  await page.addInitScript(() => localStorage.setItem("hghubx_mobile_hold_guide_v1", "1"));
+  await page.addInitScript(() => localStorage.setItem("hghubx_mobile_hold_guide_v2", "1"));
   await loadPlayer(page, false, `&sr=${variant}${detailGain !== 1 ? `&srgain=${detailGain}` : ""}${portraitContrast !== 0 ? `&srcontrast=${portraitContrast}` : ""}${deblock !== 0 ? `&srdeblock=${deblock}` : ""}${grain !== 0 ? `&srgrain=${grain}` : ""}${faceMask !== 0 ? `&srmask=${faceMask}` : ""}`);
   await page.evaluate(() => {
     const root = document.querySelector("[data-player-fixture]");
@@ -699,7 +901,7 @@ async function ambientGlowChecks(page) {
     await settings.waitFor({ state: "visible" });
     await settings.getByRole("button", { name: "播放设置", exact: true }).click();
     await page.waitForFunction(() => {
-      const panel = document.querySelector("#settings-播放");
+      const panel = document.querySelector("#settings-playback");
       return panel && !panel.querySelector("[hidden]");
     });
     return settings;
@@ -778,7 +980,7 @@ async function portraitFitChecks(page, dir) {
   const objectFit = () => page.locator("video").evaluate(v => getComputedStyle(v).objectFit);
 
   await open(report.portraitMedia);
-  const guide = page.getByRole("dialog", { name: "视频长按操作提示", exact: true });
+  const guide = page.getByRole("dialog", { name: "播放手势", exact: true });
   await guide.waitFor({ state: "visible" });
   await guide.getByRole("button", { name: "知道了", exact: true }).click();
   await guide.waitFor({ state: "hidden" });
@@ -878,7 +1080,7 @@ async function seekChecks(page, legacy) {
   await clickProgress(page, .1);
   assert.equal((await getLogs(page)).length, 0, "Default-off must not record seeks");
   await page.getByRole("button", { name: "诊断设置", exact: true }).click();
-  const diagnostics = page.getByRole("button", { name: "播放诊断设置", exact: true });
+  const diagnostics = page.getByRole("button", { name: "诊断与日志设置", exact: true });
   assert.equal(await diagnostics.getAttribute("aria-expanded"), "false");
   await diagnostics.click();
   assert.equal(await diagnostics.getAttribute("aria-expanded"), "true");
@@ -1317,7 +1519,7 @@ try {
       }
       continue;
     }
-    const mobileContext = name === "gesture" || name === "portrait-fit" || name === "episode-toast" || name === "ambient" || name === "balance-volume" || name === "super-resolution";
+    const mobileContext = name === "gesture" || name === "fullscreen-identity" || name === "portrait-fit" || name === "episode-toast" || name === "ambient" || name === "balance-volume" || name === "super-resolution";
     const qualityContext = name === "super-resolution-2x" || name === "super-resolution-cas" || name === "super-resolution-detail" || name === "super-resolution-detail-balanced" || name === "super-resolution-detail-strong" || name === "super-resolution-detail-ai";
     const context = await browser.newContext({ ...(mobileContext ? {userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_1 like Mac OS X) AppleWebKit/605.1.15 Version/17.1 Mobile/15E148 Safari/604.1",hasTouch:true} : {}), ...(name === "super-resolution" ? { deviceScaleFactor: 2 } : {}), viewport: qualityContext ? { width: 1000, height: 900 } : mobileContext ? { width: 390, height: 844 } : { width: 1000, height: 900 } });
     await context.exposeBinding("collectPlaybackLogs", (_source, entries) => {
@@ -1342,7 +1544,7 @@ try {
     const result = { name, status: "running", started: new Date().toISOString() }; report.cases.push(result);
     let deadline;
     try {
-      const action = name === "recovery" ? explicitRecoveryCheck(page) : name === "proxy" ? proxyRecoveryCheck(page) : name === "gesture" ? gestureChecks(page) : name === "portrait-fit" ? portraitFitChecks(page, dir) : name === "episode-toast" ? episodeToastChecks(page, dir) : name === "ambient" ? ambientGlowChecks(page) : name === "balance-volume" ? balanceVolumeChecks(page) : name === "super-resolution" ? superResolutionChecks(page, dir) : name === "super-resolution-2x" ? superResolutionQualityChecks(page, dir, "fsr") : name === "super-resolution-cas" ? superResolutionQualityChecks(page, dir, "cas") : name === "super-resolution-detail" ? superResolutionQualityChecks(page, dir, "detail") : name === "super-resolution-detail-balanced" ? superResolutionQualityChecks(page, dir, "detail", 1.5, 0.2) : name === "super-resolution-detail-strong" ? superResolutionQualityChecks(page, dir, "detail", 2, 0.4) : name === "super-resolution-detail-ai" ? superResolutionQualityChecks(page, dir, "detail", 1.5, 0.3, 0.2, 0.03, 1) : name === "seek" || name === "legacy" ? seekChecks(page, name === "legacy") : lifecycleCheck(page);
+      const action = name === "recovery" ? explicitRecoveryCheck(page) : name === "proxy" ? proxyRecoveryCheck(page) : name === "gesture" ? gestureChecks(page) : name === "fullscreen-identity" ? fullscreenIdentityCheck(page) : name === "portrait-fit" ? portraitFitChecks(page, dir) : name === "episode-toast" ? episodeToastChecks(page, dir) : name === "ambient" ? ambientGlowChecks(page) : name === "balance-volume" ? balanceVolumeChecks(page) : name === "super-resolution" ? superResolutionChecks(page, dir) : name === "super-resolution-2x" ? superResolutionQualityChecks(page, dir, "fsr") : name === "super-resolution-cas" ? superResolutionQualityChecks(page, dir, "cas") : name === "super-resolution-detail" ? superResolutionQualityChecks(page, dir, "detail") : name === "super-resolution-detail-balanced" ? superResolutionQualityChecks(page, dir, "detail", 1.5, 0.2) : name === "super-resolution-detail-strong" ? superResolutionQualityChecks(page, dir, "detail", 2, 0.4) : name === "super-resolution-detail-ai" ? superResolutionQualityChecks(page, dir, "detail", 1.5, 0.3, 0.2, 0.03, 1) : name === "seek" || name === "legacy" ? seekChecks(page, name === "legacy") : lifecycleCheck(page);
       result.metrics = await Promise.race([action, new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error("Scenario exceeded 45 seconds")), 45000); })]);
       assert.deepEqual(pageErrors, [], "Browser script errors");
       assert.deepEqual(externalRequests, [], "Unexpected external network requests");

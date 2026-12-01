@@ -3,7 +3,7 @@
 use super::manifest::{
     decode_package_input, encode_share_code, validate_package, MAX_PACKAGE_JSON_BYTES,
 };
-use super::runtime::{host_http_request, invoke_source};
+use super::runtime::{host_http_request, invoke_source, invoke_source_for_check};
 use super::store::{InstalledSourceSummary, SourceStateSnapshot};
 use super::subscription::{
     build_maccms_package, parse_subscription, probe_maccms_channels, probe_maccms_site,
@@ -524,33 +524,28 @@ pub async fn source_test(id: String, query: Option<String>) -> Result<SourceTest
     } else {
         ("search", json!({ "q": "", "page": 1, "size": 5, "kind": "video" }))
     };
-    match invoke_source(store, pkg, method, input, Some(12)).await {
-        Ok(val) => {
-            let items = val.get("items").and_then(Value::as_array);
-            let item_count = items.map_or(0, Vec::len);
-            let sample_title = items
-                .and_then(|arr| arr.first())
-                .and_then(|v| v.get("title").or_else(|| v.get("name")))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            Ok(SourceTestOutcome {
-                ok: true,
-                ms: started.elapsed().as_millis() as u64,
-                method: method.into(),
-                item_count,
-                sample_title,
-                error: None,
-            })
-        }
-        Err(e) => Ok(SourceTestOutcome {
-            ok: false,
-            ms: started.elapsed().as_millis() as u64,
-            method: method.into(),
-            item_count: 0,
-            sample_title: None,
-            error: Some(e),
-        }),
-    }
+    let result = invoke_source_for_check(store, pkg, method, input).await.and_then(|val| {
+        let items = val.get("items").and_then(Value::as_array)
+            .ok_or_else(|| "视频源返回的数据缺少条目列表".to_string())?;
+        let sample_title = items.first()
+            .and_then(|v| v.get("title").or_else(|| v.get("name")))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Ok((items.len(), sample_title))
+    });
+    let ok = result.is_ok();
+    let (item_count, sample_title, error) = match result {
+        Ok((count, title)) => (count, title, None),
+        Err(e) => (0, None, Some(e)),
+    };
+    Ok(SourceTestOutcome {
+        ok,
+        ms: started.elapsed().as_millis() as u64,
+        method: method.into(),
+        item_count,
+        sample_title,
+        error,
+    })
 }
 
 /* ───────────────────── Pure-shell active-source dispatch ───────────────────── */

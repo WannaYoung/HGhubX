@@ -89,15 +89,25 @@ export function runBack(): boolean {
   try { return handler ? handler() : false; } catch { return false; }
 }
 
-/** 统一订阅系统硬件/手势返回事件（Android `app:back-button` 与 HarmonyOS `hg:ohos-back`）。 */
+/** 统一订阅系统硬件/手势返回：Android 当前 Activity（兼容 Tauri 插件事件）、鸿蒙原生事件。 */
 export function subscribeNativeBack(platform: string, onBack: () => void): () => void {
   let disposed = false;
   if (platform === "android") {
+    const onActivityBack = (event: Event) => {
+      event.preventDefault();
+      onBack();
+    };
+    window.addEventListener("hg:android-back", onActivityBack);
     let handle: { unregister: () => Promise<void> } | null = null;
-    addPluginListener("app", "back-button", onBack)
+    // The native dispatcher invokes one callback; our Activity callback never forwards to Tauri.
+    addPluginListener("app", "back-button", () => { if (!disposed) onBack(); })
       .then((l) => { if (disposed) l.unregister().catch(() => {}); else handle = l; })
       .catch(() => { /* 非安卓宿主忽略 */ });
-    return () => { disposed = true; handle?.unregister().catch(() => {}); };
+    return () => {
+      disposed = true;
+      window.removeEventListener("hg:android-back", onActivityBack);
+      handle?.unregister().catch(() => {});
+    };
   }
   if (platform === "harmony") {
     let unlisten: (() => void) | null = null;

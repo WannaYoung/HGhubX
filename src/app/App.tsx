@@ -11,6 +11,7 @@ import { exitApp } from "../shared/lib/appLifecycle";
 import { exitDocumentFullscreen, getFullscreenElement } from "../shared/lib/fullscreen";
 import { initMobileHaptics, triggerHaptic } from "../shared/lib/haptics";
 import Home from "../features/feed/Home";
+import { HomeNavIdleContext, type HomeNavIdle } from "../features/feed/fsIdle";
 import LoginModal from "../features/account/LoginModal";
 import { Empty, ToastHost } from "../shared/ui/ui";
 import { DesktopRail, DesktopTitleBar } from "./shell/DesktopChrome";
@@ -104,7 +105,7 @@ function sameTabList(a: readonly Tab[], b: readonly Tab[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i]);
 }
 
-function TabBar({ swipe }: { swipe: TabSwipeBridge }) {
+function TabBar({ swipe, homeIdle }: { swipe: TabSwipeBridge; homeIdle?: HomeNavIdle | null }) {
   const { tab, setTab } = useStore();
   const availableTabs = useAvailableTabs();
   const allItems = [
@@ -308,8 +309,23 @@ function TabBar({ swipe }: { swipe: TabSwipeBridge }) {
 
   const previewIndex = dragState.active ? dragState.previewIndex : index;
   const overVideo = tab === "home";
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const idlePhase = homeIdle && (keyboardFocus || dragState.active ? "visible" : homeIdle.phase);
+  const hidden = idlePhase === "hidden";
 
-  return <nav className="hg-tabbar ios-mobile-nav" aria-label={tr("主导航")} data-over-video={overVideo}>
+  return <nav className="hg-tabbar ios-mobile-nav" aria-label={tr("主导航")} data-over-video={overVideo}
+      data-home-nav-idle={idlePhase || undefined} inert={hidden || undefined} aria-hidden={hidden || undefined}
+      style={homeIdle ? { "--idle-controls-opacity": homeIdle.fadeOpacity } as CSSProperties : undefined}
+      onPointerDownCapture={homeIdle?.onActivity}
+      onFocusCapture={(event) => {
+        try { setKeyboardFocus(event.target.matches(":focus-visible")); } catch { setKeyboardFocus(false); }
+        homeIdle?.onActivity();
+      }}
+      onBlurCapture={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        setKeyboardFocus(false);
+        homeIdle?.onActivity();
+      }}>
       <div ref={glassRef} className="hg-glass" data-dragging={dragState.active ? "true" : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -604,6 +620,7 @@ function AppBody() {
   const availableTabs = useAvailableTabs();
   const mainRef = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
+  const [homeNavIdle, setHomeNavIdle] = useState<HomeNavIdle | null>(null);
   const [shortLandscape, setShortLandscape] = useState(false);
   const tabSwipePanesRef = useRef<Partial<Record<Tab, HTMLDivElement | null>>>({});
   const tabSwipePosRef = useRef(0);
@@ -763,7 +780,9 @@ function AppBody() {
       <div ref={mainRef} className="relative flex-1 min-w-0 overflow-hidden win-main flex flex-col">
         {showDemoBanner && <DemoSourceBanner />}
         <div className="relative flex-1 min-h-0 overflow-hidden" style={showDemoBanner ? ({ "--sat": "0px" } as CSSProperties) : undefined}>
-          <MainTabs wide={wide} pageActive={pageActive} covered={stack.length > 0} bottomInset={bottomInset} swipe={tabSwipe} />
+          <HomeNavIdleContext.Provider value={setHomeNavIdle}>
+            <MainTabs wide={wide} pageActive={pageActive} covered={stack.length > 0} bottomInset={bottomInset} swipe={tabSwipe} />
+          </HomeNavIdleContext.Provider>
 
           {stack.map((p, i) => {
             const top = i === stack.length - 1;
@@ -778,7 +797,8 @@ function AppBody() {
             );
           })}
 
-          {!fs && !clean && !locked && stack.length === 0 && <TabBar swipe={tabSwipe} />}
+          {!fs && !clean && !locked && stack.length === 0 &&
+            <TabBar swipe={tabSwipe} homeIdle={pageActive && tab === "home" ? homeNavIdle : null} />}
         </div>
       </div>
     </div>
